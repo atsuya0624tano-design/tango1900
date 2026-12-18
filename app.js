@@ -1,0 +1,704 @@
+'use strict';
+(() => {
+// =====================================================================
+//  基本
+// =====================================================================
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const lc = s => String(s || '').trim().toLowerCase();
+const ic = (name, cls = '') => (window.icon ? window.icon(name, cls) : '');
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+// 日付（端末の日付。UTCを使わない）
+const fmt = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const pd = t => { const [y, m, d] = t.split('-').map(Number); return new Date(y, m - 1, d); };
+const today = () => fmt(new Date());
+const addTo = (t, k) => { const d = pd(t); d.setDate(d.getDate() + k); return fmt(d); };
+const plus = k => addTo(today(), k);
+const diff = (a, b) => Math.round((pd(b) - pd(a)) / 864e5);
+const later = (a, b) => (a > b ? a : b);
+const dlabel = t => { const x = pd(t); return `${x.getMonth() + 1}/${x.getDate()}（${'日月火水木金土'[x.getDay()]}）`; };
+
+// =====================================================================
+//  単語データ
+// =====================================================================
+const WORDS = (window.WORDS || [])
+  .map(r => Array.isArray(r) ? { n: +r[0], w: String(r[1] || '').trim(), m: String(r[2] || '').trim() } : { n: +r.n, w: String(r.w || '').trim(), m: String(r.m || '').trim() })
+  .filter(e => e.n > 0 && e.w && e.m)
+  .sort((a, b) => a.n - b.n);
+const BYN = {}, BYW = {};
+for (const e of WORDS) { BYN[e.n] = e; if (!BYW[lc(e.w)]) BYW[lc(e.w)] = e; }
+const MINN = WORDS.length ? WORDS[0].n : 1, MAXN = WORDS.length ? WORDS[WORDS.length - 1].n : 1;
+const EX = window.EXAMPLES || {};
+const APP = window.APP_NAME || '単語1900';
+document.title = APP;
+
+// =====================================================================
+//  保存（この端末のブラウザの中）
+// =====================================================================
+const KEY = 'w1900-state-v1';
+const CYC = [1, 3, 7, 14, 28];          // 覚えた日を0日目とした復習の日
+const DEF = () => ({
+  v: 1,
+  prog: {},              // { 番号: {start, box, due, done, nw, reg} }
+  weak: (window.WEAK_START || []).map(lc).filter(w => BYW[w]),
+  log: {},               // { 日付: [ {t:'new'|'rev'|'test'|'reg', a, b, c, ok, k} ] }
+  plan: { test: plusDays(30), from: MINN, to: MAXN, daily: 0, final: 3 },
+  knownEx: false,
+  set: { auto: true, voice: 'rec', rate: 0.9, size: 10, order: 'r', inc: false },
+  rng: { learn: [MINN, Math.min(MAXN, MINN + 99)], test: [MINN, Math.min(MAXN, MINN + 99)] },
+});
+function plusDays(k) { const d = new Date(); d.setDate(d.getDate() + k); return fmt(d); }
+let S = load();
+function load() {
+  try {
+    const r = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (r && r.v === 1) { const d = DEF(); return { ...d, ...r, plan: { ...d.plan, ...r.plan }, set: { ...d.set, ...r.set }, rng: { ...d.rng, ...r.rng } }; }
+  } catch (e) {}
+  return DEF();
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('保存できませんでした（ブラウザの保存領域がいっぱいかもしれません）'); } }
+
+// =====================================================================
+//  採点（助詞まで完全一致。；で区切った意味のどれか1つでOK）
+// =====================================================================
+function expand(p, depth = 0) {   // ［ ］は直前の言葉の言い換え
+  const m = p.match(/([一-龯々〆ヵヶ]+[ぁ-ゖ]*|[ァ-ヴー]+|[ぁ-ゖ]+|[A-Za-z]+)\[([^\]]+)\]/);
+  if (!m || depth > 4) return [p.replace(/\[[^\]]*\]/g, '')];
+  const alts = [m[1], ...m[2].split(/[・\/]/).filter(Boolean)], out = [];
+  for (const a of alts) out.push(...expand(p.slice(0, m.index) + a + p.slice(m.index + m[0].length), depth + 1));
+  return out.slice(0, 64);
+}
+function variants(m) {
+  const parts = m.normalize('NFKC').split(/[;；,，、\/]/).map(s => s.trim()).filter(Boolean), out = new Set();
+  for (const p of parts) {
+    const a = p.replace(/[～〜~\s]/g, '');
+    for (const x of [...expand(a), a.replace(/\[[^\]]*\]/g, '').replace(/[\[\]]/g, '')]) {
+      out.add(x.replace(/[()]/g, ''));
+      out.add(x.replace(/\([^)]*\)/g, ''));
+    }
+  }
+  out.add(m.normalize('NFKC').replace(/[～〜~\s]/g, ''));
+  out.delete(''); return out;
+}
+const correct = (input, m) => { const x = String(input).normalize('NFKC').replace(/[～〜~\s]/g, ''); return x !== '' && variants(m).has(x); };
+
+// =====================================================================
+//  進み具合
+// =====================================================================
+const isWeak = w => S.weak.includes(lc(w));
+const known = e => !!S.prog[e.n] || (S.knownEx && !isWeak(e.w));
+const learned = e => { const p = S.prog[e.n]; return (p && p.done) || (!p && S.knownEx && !isWeak(e.w)); };
+function setProg(n, v) { S.prog[n] = { ...v }; save(); }
+function delProg(n) { delete S.prog[n]; save(); }
+function addWeak(w) { w = lc(w); if (!w || S.weak.includes(w)) return false; S.weak.push(w); save(); return true; }
+function delWeak(w) { w = lc(w); const i = S.weak.indexOf(w); if (i < 0) return; S.weak.splice(i, 1); save(); }
+const dueList = () => { const t = today(); return Object.entries(S.prog).filter(([n, p]) => !p.done && p.due && p.due <= t && BYN[n]).map(([n]) => +n); };
+function logAdd(it) {
+  const t = today(), d = (S.log[t] = S.log[t] || []), last = d[d.length - 1];
+  if (it.t === 'new' && last && last.t === 'new' && last.b + 1 >= it.a && last.a <= it.a) { last.b = Math.max(last.b, it.b); last.c += it.c; }
+  else if (it.t === 'rev' && last && last.t === 'rev') { last.c += it.c; last.ok += it.ok; }
+  else d.push(it);
+  save();
+}
+const LT = { new: '新規暗記', rev: '復習', test: 'テスト', reg: '登録' };
+const logLine = i => i.t === 'rev' ? `復習 ${i.c}語（正解 ${i.ok}）` : i.t === 'test' ? `テスト No.${i.a}〜${i.b} ${i.c}問（正解 ${i.ok}）` : `${i.t === 'reg' ? i.k : '新規暗記'} No.${i.a}〜${i.b}（${i.c}語）`;
+function recent(types, n = 2) {
+  const out = [];
+  for (const k of Object.keys(S.log).sort().reverse()) { const its = S.log[k]; for (let i = its.length - 1; i >= 0; i--) if (types.includes(its[i].t)) { out.push({ d: k, ...its[i] }); if (out.length >= n) return out; } }
+  return out;
+}
+function streak() {
+  let d = today(), c = 0;
+  if (!(S.log[d] && S.log[d].length)) d = addTo(d, -1);
+  while (S.log[d] && S.log[d].length) { c++; d = addTo(d, -1); }
+  return c;
+}
+
+// =====================================================================
+//  プラン
+// =====================================================================
+function makePlan() {
+  const P = S.plan, t = today(), days = P.test ? diff(t, P.test) : 0;
+  const inR = n => n >= P.from && n <= P.to;
+  const unl = WORDS.filter(e => inR(e.n) && !known(e)).map(e => e.n);
+  const learnedToday = Object.entries(S.prog).filter(([n, p]) => p.nw === t && inR(+n)).length;
+  if (!P.test || days <= 0) return { err: 'テストの日を「設定」で決めると、毎日の予定が出ます。', rows: [], left: unl.length, days };
+  const learnDays = days - P.final;
+  const per = P.daily > 0 ? P.daily : (learnDays > 0 ? Math.ceil((unl.length + learnedToday) / learnDays) : 0);
+  const rev = {}; const addRev = d => { if (d < P.test) rev[d] = (rev[d] || 0) + 1; };
+  for (const p of Object.values(S.prog)) { if (p.done) continue; const st = p.start || t; for (let k = p.box || 0; k < CYC.length; k++) { let d = k === (p.box || 0) ? (p.due || addTo(st, CYC[k])) : addTo(st, CYC[k]); if (d < t) d = t; addRev(d); } }
+  let idx = 0; const chunk = P.final ? Math.ceil((P.to - P.from + 1) / P.final) : 0, rows = [];
+  for (let i = 0; i < days; i++) {
+    const d = addTo(t, i); let nw = [];
+    if (i < learnDays) { const k = i === 0 ? Math.max(0, per - learnedToday) : per; nw = unl.slice(idx, idx + k); idx += nw.length; for (const n of nw) for (const c of CYC) addRev(addTo(d, c)); }
+    const fi = i - learnDays; const fin = fi >= 0 && P.final ? [P.from + fi * chunk, Math.min(P.to, P.from + (fi + 1) * chunk - 1)] : null;
+    rows.push({ d, nw, rev: 0, fin });
+  }
+  for (const r of rows) r.rev = rev[r.d] || 0;
+  const lastNew = [...rows].reverse().find(r => r.nw.length), notDone = unl.length - idx;
+  let err = '';
+  if (notDone > 0) err = `このペースだとテストまでに${notDone}語残ります。「1日の新しい単語」を増やしてください。`;
+  else if (learnDays <= 0 && unl.length) err = '最後の総復習の日数を減らさないと、新しい単語を覚える日がありません。';
+  return { rows, per, left: unl.length, days, learnDays, lastNew, err };
+}
+const rng = a => !a.length ? '' : a.length === 1 ? `No.${a[0]}` : `No.${a[0]}〜${a[a.length - 1]}`;
+
+// =====================================================================
+//  音声（クラウドで録音した声 → 無ければ端末の英語の声）
+// =====================================================================
+const canTTS = (() => { try { return 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined'; } catch (e) { return false; } })();
+const MALE = /Andrew|Brian|Guy|Christopher|Eric|Roger|Steffan|Davis|Jason|Tony|Aaron|Evan|Nathan|Reed|\bTom\b|\bAlex\b|Fred|Daniel|Arthur|Oliver|Rishi|English Male|en-us-x-(iom|tpd|iol)/i;
+const BEST = [/(Andrew|Brian|Guy|Christopher|Eric|Roger|Steffan|Davis).*Natural/i, /Evan|Nathan|Aaron|Reed/i, /\bTom\b|\bAlex\b/i, /en-us-x-(iom|tpd|iol)/i, /English Male/i];
+const enVoices = () => { try { return speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)); } catch (e) { return []; } };
+function bestVoice() { const vs = enVoices(), us = vs.filter(v => /^en[-_]US/i.test(v.lang)); for (const re of BEST) { const v = us.find(v => re.test(v.name)) || vs.find(v => re.test(v.name)); if (v) return v; } return us.find(v => MALE.test(v.name)) || us[0] || vs[0] || null; }
+function recSrc(text) {
+  const t = String(text).trim(), w = lc(t);
+  if (EX[w]) return 'audio/w/' + encodeURIComponent(w) + '.mp3';
+  for (const [k, v] of Object.entries(EX)) { const i = (v.ex || []).findIndex(x => x.en === t); if (i >= 0) return `audio/e/${encodeURIComponent(k)}-${i + 1}.mp3`; }
+  return null;
+}
+const BLOB = {}, BURL = {};
+const player = (() => { try { const a = new Audio(); a.preload = 'auto'; return a; } catch (e) { return null; } })();
+const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+let unlocked = false;
+function unlock() { if (unlocked || !player) return; unlocked = true; try { player.src = SILENT; const p = player.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+addEventListener('pointerdown', unlock, { once: true, capture: true });
+addEventListener('keydown', unlock, { once: true, capture: true });
+function getBlob(src) {
+  if (!BLOB[src]) BLOB[src] = fetch(src).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); }).then(b => (BURL[src] = URL.createObjectURL(b))).catch(e => { delete BLOB[src]; throw e; });
+  return BLOB[src];
+}
+function preload(words) { for (const e of words || []) { const w = lc(e.w || e); if (EX[w]) { getBlob('audio/w/' + encodeURIComponent(w) + '.mp3').catch(() => {}); (EX[w].ex || []).forEach((x, i) => getBlob(`audio/e/${encodeURIComponent(w)}-${i + 1}.mp3`).catch(() => {})); } } }
+let sayId = 0;
+function stopAudio() { try { speechSynthesis.cancel(); } catch (e) {} try { if (player) player.pause(); } catch (e) {} }
+function ttsSay(text, id) {
+  if (!canTTS || id !== sayId) return;
+  try {
+    const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.rate = S.set.rate || 0.9;
+    const vs = enVoices(), name = S.set.voice.startsWith('v:') ? S.set.voice.slice(2) : '';
+    const v = vs.find(v => v.name === name) || bestVoice(); if (v) { u.voice = v; u.lang = v.lang; }
+    speechSynthesis.speak(u);
+  } catch (e) {}
+}
+function say(text) {
+  if (!text) return; const id = ++sayId; stopAudio();
+  const src = S.set.voice === 'rec' ? recSrc(text) : null;
+  if (!src || !player) return ttsSay(text, id);
+  const go = url => {
+    if (id !== sayId) return;
+    let settled = false; const fb = () => { if (settled || id !== sayId) return; settled = true; ttsSay(text, id); };
+    try {
+      player.pause(); player.src = url; player.playbackRate = Math.max(0.5, Math.min(1.5, (S.set.rate || 0.9) / 0.9));
+      player.onplaying = () => { settled = true; }; player.onerror = fb;
+      const p = player.play(); if (p && p.catch) p.catch(fb);
+      setTimeout(fb, 2500);
+    } catch (e) { fb(); }
+  };
+  if (BURL[src]) go(BURL[src]); else getBlob(src).then(go).catch(() => ttsSay(text, id));
+}
+const autoSay = w => { if (S.set.auto) say(w); };
+
+// =====================================================================
+//  小物
+// =====================================================================
+let toastT = 0;
+function toast(msg) { let t = $('toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); } t.textContent = msg; t.classList.remove('hide'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hide'), 2400); }
+const num = (id, def) => { const v = parseInt($(id).value, 10); return Number.isFinite(v) ? v : def; };
+const clampN = n => Math.max(MINN, Math.min(MAXN, n));
+function readRange(a, b) { let x = clampN(num(a, MINN)), y = clampN(num(b, MAXN)); if (x > y) [x, y] = [y, x]; return [x, y]; }
+
+// =====================================================================
+//  画面の切り替え（タブ）
+// =====================================================================
+const TABS = ['home', 'learn', 'weak', 'stats', 'settings'];
+let tab = 'home', learnSeg = 'new';
+function route() {
+  const h = location.hash.replace('#', '');
+  tab = TABS.includes(h) ? h : 'home';
+  for (const t of TABS) $('s-' + t).classList.toggle('hide', t !== tab);
+  for (const b of document.querySelectorAll('.tabbar button')) b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false');
+  render();
+  window.scrollTo(0, 0);
+}
+function go(t, seg) { if (seg) learnSeg = seg; if (location.hash === '#' + t) route(); else location.hash = t; }
+function render() {
+  const due = dueList().length, b = $('badge-home');
+  b.textContent = due > 99 ? '99+' : due; b.classList.toggle('hide', !due);
+  ({ home: renderHome, learn: renderLearn, weak: renderWeak, stats: renderStats, settings: renderSettings })[tab]();
+  if (window.lucideFill) window.lucideFill();
+}
+
+// =====================================================================
+//  ホーム
+// =====================================================================
+function renderHome() {
+  const el = $('s-home');
+  if (!WORDS.length) { el.innerHTML = `<h1>${esc(APP)}</h1>${emptyWords()}`; return; }
+  const PL = makePlan(), r0 = PL.rows[0], r1 = PL.rows[1], due = dueList().length;
+  const all = WORDS.length, done = WORDS.filter(learned).length, ing = Object.values(S.prog).filter(p => !p.done).length, rest = Math.max(0, all - done - ing);
+  const rc = recent(['new', 'rev', 'test', 'reg'], 2);
+  const todayNew = r0 ? r0.nw : [], fin = r0 && r0.fin;
+  el.innerHTML = `
+  <h1>${esc(APP)}</h1>
+  <div class="hero">
+    <div class="date">今日 ${dlabel(today())}${S.plan.test && PL.days > 0 ? `　テストまであと${PL.days}日` : ''}</div>
+    <div class="count">
+      <div><b>${due}</b><span>復習</span></div>
+      <div><b>${todayNew.length}</b><span>新しく覚える</span></div>
+      <div><b>${streak()}</b><span>連続日数</span></div>
+    </div>
+    ${todayNew.length ? `<div class="range">新しく覚える：${rng(todayNew)}</div>` : ''}
+    ${fin ? `<div class="range">総復習：No.${fin[0]}〜${fin[1]}（テスト形式）</div>` : ''}
+    ${PL.err ? `<p class="warn small" style="margin:0 0 12px">${esc(PL.err)}</p>` : ''}
+    <button class="btn pri wide" id="h-go" ${!due && !todayNew.length && !fin ? 'disabled' : ''}>${ic('play')}${!due && !todayNew.length && !fin ? '今日の分は終わりました' : '今日の分をはじめる'}</button>
+  </div>
+  <div class="group"><h2>明日 ${r1 ? dlabel(r1.d) : ''}</h2>
+    <div class="card">${r1 ? `<div class="row"><span class="grow">復習</span><span class="val">${r1.rev}語</span></div><div class="row"><span class="grow">新しく覚える</span><span class="val">${r1.nw.length ? r1.nw.length + '語 ' + rng(r1.nw) : r1.fin ? '総復習 No.' + r1.fin[0] + '〜' + r1.fin[1] : '-'}</span></div>` : '<div class="row sub">予定はありません</div>'}</div>
+  </div>
+  <div class="group"><h2>ぜんたいの進み具合</h2>
+    <div class="card pad">
+      <div class="meter"><i style="width:${done / all * 100}%;background:var(--green)"></i><i style="width:${ing / all * 100}%;background:var(--blue)"></i></div>
+      <div class="legend"><span><i style="background:var(--green)"></i>覚えた ${done}</span><span><i style="background:var(--blue)"></i>覚え中 ${ing}</span><span><i style="background:var(--fill)"></i>まだ ${rest}</span><span>苦手 ${S.weak.length}</span></div>
+    </div>
+  </div>
+  <div class="group"><h2>直近にやったこと</h2>
+    <div class="card">${rc.length ? rc.map(i => `<div class="row"><span class="grow">${esc(logLine(i))}</span><span class="val small">${dlabel(i.d)}</span></div>`).join('') : '<div class="row sub">まだありません</div>'}</div>
+  </div>`;
+  $('h-go').onclick = () => startToday();
+}
+function emptyWords() {
+  return `<div class="group"><div class="card pad"><p style="margin:0 0 6px;font-weight:800">単語がまだ入っていません</p><p class="sub" style="margin:0">words.js に単語を入れると使えるようになります。書き方は words.js の上に書いてあります。</p></div></div>`;
+}
+function startToday() {
+  const PL = makePlan(), r0 = PL.rows[0];
+  const next = () => {
+    const r = makePlan().rows[0];
+    if (r && r.nw.length) startNew(r.nw[0], r.nw[r.nw.length - 1], false);
+    else if (r && r.fin) { S.rng.test = [r.fin[0], r.fin[1]]; save(); startTestRange(r.fin[0], r.fin[1], 'r'); }
+    else { closeSession(); toast('今日の分は終わりました'); }
+  };
+  if (dueList().length) startReview(r0 && (r0.nw.length || r0.fin) ? next : null);
+  else next();
+}
+
+// =====================================================================
+//  学習タブ（覚える／復習／テスト／記録する）
+// =====================================================================
+function renderLearn() {
+  const el = $('s-learn');
+  if (!WORDS.length) { el.innerHTML = `<h1>学習</h1>${emptyWords()}`; return; }
+  const seg = (k, t) => `<button data-seg="${k}" aria-pressed="${learnSeg === k}">${t}</button>`;
+  let body = '';
+  if (learnSeg === 'new') {
+    const [a, b] = S.rng.learn, rc = recent(['new'], 2);
+    body = `<div class="group"><h2>新しく覚える</h2><div class="card pad">
+      <p class="sub" style="margin:0 0 12px">まだ覚えていない単語を、1セットずつ「見る → 答える」で進めます。範囲の最後まで自動で続きます。</p>
+      <div class="flex" style="align-items:flex-end">
+        <label class="field">はじめ<input id="l-a" type="number" inputmode="numeric" value="${a}"></label>
+        <label class="field">おわり<input id="l-b" type="number" inputmode="numeric" value="${b}"></label>
+        <label class="field">1セット<select id="l-size">${[5, 10, 20].map(v => `<option value="${v}" ${S.set.size == v ? 'selected' : ''}>${v}語</option>`).join('')}</select></label>
+      </div>
+      <div class="row" style="padding:12px 0 0;min-height:0"><label for="l-inc">覚え始めた単語も出す</label><input type="checkbox" class="switch" id="l-inc" ${S.set.inc ? 'checked' : ''}></div>
+      <button class="btn pri wide" id="l-go" style="margin-top:14px">${ic('play')}スタート</button>
+    </div>${rc.length ? `<div class="foot">直近：${rc.map(i => `${dlabel(i.d)} ${esc(logLine(i))}`).join('　／　')}</div>` : ''}</div>`;
+  } else if (learnSeg === 'rev') {
+    const due = dueList().length, ing = Object.values(S.prog).filter(p => !p.done).length;
+    body = `<div class="group"><h2>今日の復習</h2><div class="card pad">
+      <p class="sub" style="margin:0 0 12px">覚えた日を0日目として、1・3・7・14・28日目に出ます。5回とも正解で「覚えた」。間違えたらその日からやり直しで、苦手単語帳に入ります。</p>
+      <div class="kpis" style="margin-bottom:14px"><div class="kpi" style="background:var(--card2)"><b>${due}</b><span>今日の復習</span></div><div class="kpi" style="background:var(--card2)"><b>${ing}</b><span>覚え中</span></div><div class="kpi" style="background:var(--card2)"><b>${WORDS.filter(learned).length}</b><span>覚えた</span></div></div>
+      <button class="btn pri wide" id="r-go" ${due ? '' : 'disabled'}>${ic('play')}${due ? '復習スタート' : '今日の復習はありません'}</button>
+    </div></div>`;
+  } else if (learnSeg === 'test') {
+    const [a, b] = S.rng.test, rc = recent(['test'], 2);
+    body = `<div class="group"><h2>範囲テスト</h2><div class="card pad">
+      <p class="sub" style="margin:0 0 12px">番号の範囲を決めて、意味を打ち込むテスト。結果は記録に残ります。</p>
+      <div class="flex" style="align-items:flex-end">
+        <label class="field">はじめ<input id="t-a" type="number" inputmode="numeric" value="${a}"></label>
+        <label class="field">おわり<input id="t-b" type="number" inputmode="numeric" value="${b}"></label>
+        <label class="field">順番<select id="t-o"><option value="r" ${S.set.order === 'r' ? 'selected' : ''}>ランダム</option><option value="s" ${S.set.order === 's' ? 'selected' : ''}>番号順</option></select></label>
+      </div>
+      <button class="btn pri wide" id="t-go" style="margin-top:14px">${ic('play')}スタート</button>
+    </div>${rc.length ? `<div class="foot">直近：${rc.map(i => `${dlabel(i.d)} ${esc(logLine(i))}`).join('　／　')}</div>` : ''}</div>`;
+  } else {
+    const PL = makePlan(), r0 = PL.rows[0], dn = r0 && r0.nw.length ? [r0.nw[0], r0.nw[r0.nw.length - 1]] : S.rng.learn;
+    body = `<div class="group"><h2>今日やった範囲を登録</h2><div class="card pad">
+      <p class="sub" style="margin:0 0 12px">紙の単語帳などで勉強した範囲と結果を入れると、復習の予定とプランが変わります。</p>
+      <div class="flex" style="align-items:flex-end">
+        <label class="field">はじめ<input id="g-a" type="number" inputmode="numeric" value="${dn[0]}"></label>
+        <label class="field">おわり<input id="g-b" type="number" inputmode="numeric" value="${dn[1]}"></label>
+        <label class="field">結果<select id="g-r">
+          <option value="new">新規暗記</option><option value="perfect">完璧に覚えた</option><option value="weak">苦手単語以外はできた</option><option value="more">まだまだ</option><option value="zero">1ミリも出来てない</option></select></label>
+      </div>
+      <p class="sub small" id="g-info" style="margin:10px 0 0"></p>
+      <button class="btn pri wide" id="g-go" style="margin-top:14px">${ic('check')}登録</button>
+    </div></div>
+    <div class="group"><h2>もう覚えている範囲</h2><div class="card pad">
+      <div class="flex" style="align-items:flex-end">
+        <label class="field">はじめ<input id="k-a" type="number" inputmode="numeric" value="${MINN}"></label>
+        <label class="field">おわり<input id="k-b" type="number" inputmode="numeric" value="${Math.min(MAXN, MINN + 99)}"></label>
+        <label class="field">どのくらい<select id="k-r"><option value="part">だいたい覚えた（復習に入れる）</option><option value="done">完ぺき（復習しない）</option></select></label>
+      </div>
+      <div class="flex" style="margin-top:14px"><button class="btn pri" id="k-go">${ic('check')}登録</button><button class="btn" id="k-del">登録を消す</button></div>
+    </div><div class="foot">たくさん登録したときは、最初の復習を最大7日に分けて出します。</div></div>`;
+  }
+  el.innerHTML = `<h1>学習</h1><div class="seg" role="group" aria-label="学習の種類">${seg('new', '覚える')}${seg('rev', '復習')}${seg('test', 'テスト')}${seg('reg', '記録する')}</div>${body}`;
+  for (const b of el.querySelectorAll('[data-seg]')) b.onclick = () => { learnSeg = b.dataset.seg; renderLearn(); window.lucideFill && window.lucideFill(); };
+  if (learnSeg === 'new') {
+    $('l-go').onclick = () => { const [a, b] = readRange('l-a', 'l-b'); S.rng.learn = [a, b]; S.set.size = +$('l-size').value; S.set.inc = $('l-inc').checked; save(); startNew(a, b, S.set.inc); };
+  } else if (learnSeg === 'rev') {
+    $('r-go').onclick = () => startReview(null);
+  } else if (learnSeg === 'test') {
+    $('t-go').onclick = () => { const [a, b] = readRange('t-a', 't-b'); S.rng.test = [a, b]; S.set.order = $('t-o').value; save(); startTestRange(a, b, S.set.order); };
+  } else {
+    const INFO = { new: '今日はじめて覚えた単語として、明日（1日目）から復習に入れます。', perfect: '3日目の復習から始めます（1日目は飛ばす）。', weak: '苦手単語帳の単語は明日から、それ以外は3日目から復習します。', more: '全部、明日（1日目）から復習します。', zero: '覚えた記録を消して苦手単語帳に入れ、プランの「新しく覚える」にもう一度入れます。' };
+    const info = () => { $('g-info').textContent = '→ ' + INFO[$('g-r').value]; }; $('g-r').onchange = info; info();
+    $('g-go').onclick = () => {
+      const [a, b] = readRange('g-a', 'g-b'), r = $('g-r').value, t = today(), tg = WORDS.filter(e => e.n >= a && e.n <= b);
+      if (!tg.length) return toast('その範囲の単語がありません');
+      const easy = { start: t, box: 1, due: addTo(t, 3), done: false, nw: t }, hard = { start: t, box: 0, due: plus(1), done: false, nw: t };
+      for (const e of tg) {
+        if (r === 'perfect') S.prog[e.n] = { ...easy };
+        else if (r === 'weak') S.prog[e.n] = { ...(isWeak(e.w) ? hard : easy) };
+        else if (r === 'more' || r === 'new') S.prog[e.n] = { ...hard };
+        else { delete S.prog[e.n]; addWeak(e.w); }
+      }
+      save();
+      logAdd(r === 'new' ? { t: 'new', a, b, c: tg.length } : { t: 'reg', a, b, c: tg.length, k: $('g-r').selectedOptions[0].textContent });
+      toast(`No.${a}〜${b}（${tg.length}語）を登録しました`); render();
+    };
+    $('k-go').onclick = () => {
+      const [a, b] = readRange('k-a', 'k-b'), kind = $('k-r').value, t = today(), tg = WORDS.filter(e => e.n >= a && e.n <= b);
+      const sp = Math.max(1, Math.min(7, Math.ceil(tg.length / 50))); let c = 0;
+      for (const e of tg) { const st = addTo(t, c % sp); c++; S.prog[e.n] = kind === 'done' ? { start: t, box: CYC.length, due: '', done: true, reg: true } : { start: st, box: 0, due: addTo(st, 1), done: false, reg: true }; }
+      save(); toast(`No.${a}〜${b}（${c}語）を登録しました`); render();
+    };
+    $('k-del').onclick = () => { const [a, b] = readRange('k-a', 'k-b'); let c = 0; for (const k of Object.keys(S.prog)) if (+k >= a && +k <= b) { delete S.prog[k]; c++; } save(); toast(`${c}語の記録を消しました`); render(); };
+  }
+}
+
+// =====================================================================
+//  苦手タブ
+// =====================================================================
+let weakQ = '';
+function renderWeak() {
+  const el = $('s-weak');
+  const q = lc(weakQ);
+  const rows = S.weak.map(w => ({ w, e: BYW[w] })).filter(r => !q || r.w.includes(q) || (r.e && r.e.m.includes(weakQ.trim()))).sort((a, b) => (a.e ? a.e.n : 1e9) - (b.e ? b.e.n : 1e9));
+  el.innerHTML = `<h1>苦手</h1><p class="lead">${S.weak.length}語　テストや復習で間違えると自動で入ります</p>
+    <div class="flex" style="margin-bottom:14px"><button class="btn pri" id="w-test" ${S.weak.some(w => BYW[w]) ? '' : 'disabled'}>${ic('play')}苦手だけテスト</button><button class="btn" id="w-learn" ${S.weak.some(w => BYW[w]) ? '' : 'disabled'}>${ic('eye')}見て覚え直す</button></div>
+    <div class="group"><div class="card">
+      <div class="row">${ic('search')}<input id="w-q" type="search" placeholder="さがす（英語・日本語）" value="${esc(weakQ)}" style="flex:1;border:0;background:transparent;padding-left:0" aria-label="苦手単語をさがす"></div>
+      <div class="row">${ic('plus')}<input id="w-add" placeholder="英単語を追加" style="flex:1;border:0;background:transparent;padding-left:0" autocapitalize="off" aria-label="苦手単語を追加"><button class="btn sm" id="w-addb">追加</button></div>
+    </div></div>
+    <div class="group"><div class="card wlist">${rows.length ? rows.map(r => `<div class="row"><span class="no">${r.e ? r.e.n : '-'}</span><div class="grow"><div class="w">${esc(r.e ? r.e.w : r.w)}</div><div class="m">${r.e ? esc(r.e.m) : '<span class="warn">リストにない単語</span>'}</div></div><button class="icon-btn plain" data-say="${esc(r.e ? r.e.w : r.w)}" aria-label="発音を聞く">${ic('volume-2')}</button><button class="icon-btn plain" data-del="${esc(r.w)}" aria-label="苦手から外す" style="color:var(--sub)">${ic('trash-2')}</button></div>`).join('') : '<div class="row sub">' + (q ? '見つかりません' : 'まだありません') + '</div>'}</div></div>`;
+  const add = () => { const v = $('w-add').value.trim(); if (!v) return; toast(addWeak(v) ? `「${v}」を追加しました` : `「${v}」はもう入っています`); renderWeak(); window.lucideFill && window.lucideFill(); };
+  $('w-addb').onclick = add; $('w-add').onkeydown = e => { if (e.key === 'Enter') add(); };
+  $('w-q').oninput = () => { weakQ = $('w-q').value; const pos = $('w-q').selectionStart; renderWeak(); window.lucideFill && window.lucideFill(); const i = $('w-q'); i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) {} };
+  el.querySelectorAll('[data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
+  el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { delWeak(b.dataset.del); toast('苦手から外しました'); renderWeak(); window.lucideFill && window.lucideFill(); });
+  $('w-test').onclick = () => startTest(shuffle(S.weak.map(w => BYW[w]).filter(Boolean)), '苦手テスト');
+  $('w-learn').onclick = () => startSee(S.weak.map(w => BYW[w]).filter(Boolean).sort((a, b) => a.n - b.n));
+}
+
+// =====================================================================
+//  記録タブ
+// =====================================================================
+function renderStats() {
+  const el = $('s-stats'), t = today(), days = [];
+  for (let i = 13; i >= 0; i--) days.push(addTo(t, -i));
+  const per = days.map(d => { const its = S.log[d] || []; let nw = 0, rv = 0, ans = 0, ok = 0; for (const i of its) { if (i.t === 'new') nw += i.c; if (i.t === 'rev') { rv += i.c; ans += i.c; ok += i.ok; } if (i.t === 'test') { ans += i.c; ok += i.ok; } } return { d, nw, rv, ans, ok }; });
+  const mx = Math.max(10, ...per.map(p => p.nw + p.rv));
+  let A = 0, O = 0, N = 0; for (const its of Object.values(S.log)) for (const i of its) { if (i.t === 'rev' || i.t === 'test') { A += i.c; O += i.ok; } if (i.t === 'new') N += i.c; }
+  const all = WORDS.length || 1, done = WORDS.filter(learned).length;
+  const accColor = v => v >= 90 ? 'var(--green)' : v >= 70 ? 'var(--orange)' : 'var(--red)';
+  const hist = Object.keys(S.log).sort().reverse().slice(0, 30);
+  el.innerHTML = `<h1>記録</h1>
+    <div class="kpis" style="margin-bottom:22px">
+      <div class="kpi"><b>${Math.round(done / all * 100)}%</b><span>覚えた（${done}/${WORDS.length}）</span></div>
+      <div class="kpi"><b>${A ? Math.round(O / A * 100) + '%' : '-'}</b><span>正答率（${A}問）</span></div>
+      <div class="kpi"><b>${streak()}日</b><span>連続日数</span></div>
+    </div>
+    <div class="group"><h2>この2週間に学習した単語の数</h2><div class="card pad">
+      <div class="bars" role="img" aria-label="14日間の新規暗記と復習の数">${per.map(p => `<div class="b" title="${dlabel(p.d)} 新規${p.nw} 復習${p.rv}"><i style="height:${p.nw / mx * 100}%;background:var(--blue)"></i><i style="height:${p.rv / mx * 100}%;background:var(--green)"></i></div>`).join('')}</div>
+      <div class="bars-x">${per.map((p, i) => `<span>${i % 2 === 1 || i === 13 ? pd(p.d).getDate() : ''}</span>`).join('')}</div>
+      <div class="legend"><span><i style="background:var(--blue)"></i>新規暗記</span><span><i style="background:var(--green)"></i>復習</span><span>最大 ${mx}語</span></div>
+      <h2 style="font-size:13px;color:var(--sub);margin:16px 0 0">正答率（復習・テスト）</h2>
+      <div class="acc">${per.map(p => p.ans ? `<span style="color:${accColor(Math.round(p.ok / p.ans * 100))}">${Math.round(p.ok / p.ans * 100)}</span>` : '<span class="sub">-</span>').join('')}</div>
+    </div><div class="foot">合計：新規暗記 ${N}語 ／ 復習とテスト ${A}問</div></div>
+    <div class="group"><h2>これまでの記録</h2><div class="card pad">${hist.length ? hist.map(k => `<div class="log-day">${dlabel(k)}${k === t ? '（今日）' : ''}</div>` + S.log[k].map(i => `<div class="log-line">・${esc(logLine(i))}</div>`).join('')).join('') : '<span class="sub">まだありません。学習すると自動で記録されます。</span>'}</div></div>`;
+}
+
+// =====================================================================
+//  設定タブ
+// =====================================================================
+function renderSettings() {
+  const el = $('s-settings'), P = S.plan, PL = WORDS.length ? makePlan() : null;
+  const vs = enVoices();
+  el.innerHTML = `<h1>設定</h1>
+    <div class="group"><h2>テストとプラン</h2><div class="card">
+      <div class="row"><label for="p-test">テストの日</label><input id="p-test" type="date" value="${esc(P.test)}"></div>
+      <div class="row"><label>範囲</label><input id="p-a" type="number" inputmode="numeric" value="${P.from}" aria-label="範囲のはじめ"><span class="sub">〜</span><input id="p-b" type="number" inputmode="numeric" value="${P.to}" aria-label="範囲のおわり"></div>
+      <div class="row"><label for="p-d">1日の新しい単語</label><input id="p-d" type="number" inputmode="numeric" placeholder="自動" value="${P.daily || ''}"></div>
+      <div class="row"><label for="p-f">最後の総復習</label><select id="p-f">${[0, 2, 3, 5, 7].map(v => `<option value="${v}" ${P.final == v ? 'selected' : ''}>${v ? v + '日' : 'なし'}</option>`).join('')}</select></div>
+      <div class="row"><label for="p-kx">苦手単語以外は全部覚えた</label><input type="checkbox" class="switch" id="p-kx" ${S.knownEx ? 'checked' : ''}></div>
+    </div><div class="foot">${PL ? (PL.err ? `<span class="warn">${esc(PL.err)}</span>` : `まだ覚えていない ${PL.left}語 → 1日 ${PL.per}語ずつ${PL.lastNew ? `、${dlabel(PL.lastNew.d)}に新しい単語が終わります` : ''}。`) : ''}「1日の新しい単語」を空欄にすると、テストの日に合わせて自動で割り振ります。</div></div>
+    ${PL && PL.rows.length ? `<div class="group"><h2>テストまでの予定</h2><div class="card">${PL.rows.map((r, i) => `<div class="row"><span style="width:6.6em;flex:none;font-weight:${i < 2 ? 900 : 600};color:${i === 0 ? 'var(--blue)' : 'inherit'}">${dlabel(r.d)}</span><span class="grow sub small">${r.nw.length ? `新しく ${r.nw.length}語 ${rng(r.nw)}` : r.fin ? `総復習 No.${r.fin[0]}〜${r.fin[1]}` : '新しい単語なし'}</span><span class="val">${r.nw.length + r.rev}語</span></div>`).join('')}</div><div class="foot">右の数は、その日の新しい単語と復習の合計です。</div></div>` : ''}
+    <div class="group"><h2>音声</h2><div class="card">
+      <div class="row"><label for="v-auto">単語を自動で読み上げる</label><input type="checkbox" class="switch" id="v-auto" ${S.set.auto ? 'checked' : ''}></div>
+      <div class="row"><label for="v-sel">声</label><select id="v-sel" style="max-width:60%"><option value="rec">クラウドで録音した声（男性）</option>${vs.map(v => `<option value="v:${esc(v.name)}">${esc(v.name.replace(/Microsoft |Online |\(Natural\)/g, '').trim())}${MALE.test(v.name) ? '（男性）' : ''}</option>`).join('')}</select></div>
+      <div class="row"><label for="v-rate">速さ</label><select id="v-rate">${[[0.7, 'ゆっくり'], [0.9, 'ふつう'], [1.1, '少し速い']].map(([v, t]) => `<option value="${v}" ${Math.abs((S.set.rate || 0.9) - v) < .01 ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="row"><span class="grow">試しに聞く</span><button class="btn sm" id="v-test">${ic('volume-2')}produce</button></div>
+    </div><div class="foot">録音した声がない単語は、端末に入っている英語の声（男性の声を優先）で読みます。</div></div>
+    <div class="group"><h2>データ</h2><div class="card">
+      <div class="row"><span class="grow">単語リスト</span><span class="val">${WORDS.length}語（No.${MINN}〜${MAXN}）</span></div>
+      <div class="row"><span class="grow">例文と録音</span><span class="val">${Object.keys(EX).filter(w => BYW[w]).length}語</span></div>
+      <div class="row"><span class="grow">学習データを書き出す</span><button class="btn sm" id="d-exp">${ic('download')}書き出し</button></div>
+      <div class="row"><span class="grow">書き出したデータを読み込む</span><button class="btn sm" id="d-imp">${ic('upload')}読み込み</button></div>
+      <div class="row"><span class="grow warn">学習データを全部消す</span><button class="btn sm bad" id="d-reset">消す</button></div>
+    </div><div class="foot">学習データはこの端末のブラウザの中だけに保存されます。スマホとパソコンで合わせるときは、書き出し→読み込みで移してください。</div>
+    <div id="d-box" class="card pad hide" style="margin-top:10px"><textarea id="d-text" rows="6" aria-label="学習データ"></textarea><div class="flex" style="margin-top:10px"><button class="btn sm pri" id="d-copy">${ic('copy')}コピー</button><button class="btn sm" id="d-file">${ic('download')}ファイルで保存</button><label class="btn sm" style="cursor:pointer">${ic('file-up')}ファイルを選ぶ<input id="d-pick" type="file" accept=".json,application/json,text/plain" class="hide"></label><button class="btn sm pri" id="d-load">このデータを読み込む</button></div></div></div>
+    <div class="group"><h2>使い方</h2><div class="card pad"><ol style="margin:0;padding-left:1.3em;font-weight:600;line-height:1.8">
+      <li>「設定」でテストの日と1日の新しい単語の数を決める</li>
+      <li>もう覚えている単語は「学習 → 記録する」で登録する</li>
+      <li>毎日ホームの「今日の分をはじめる」を押す（復習 → 新しい単語の順）</li>
+      <li>紙で勉強した日は「学習 → 記録する」で範囲と結果を入れる</li>
+      <li>間違えた単語は「苦手」にたまるので、「苦手だけテスト」で仕上げる</li>
+    </ol><p class="sub small" style="margin:12px 0 0">キーボード：Enter で答え合わせ・次へ、← → で前後、Space で発音、Esc でやめる。スマホは「見る」の画面を左右にスワイプ。</p></div></div>`;
+  $('v-sel').value = S.set.voice; if ($('v-sel').value !== S.set.voice) $('v-sel').value = 'rec';
+  const P2 = () => { const [a, b] = readRange('p-a', 'p-b'); S.plan = { test: $('p-test').value, from: a, to: b, daily: Math.max(0, num('p-d', 0)), final: +$('p-f').value }; save(); render(); };
+  ['p-test', 'p-a', 'p-b', 'p-d', 'p-f'].forEach(id => $(id).onchange = P2);
+  $('p-kx').onchange = () => { S.knownEx = $('p-kx').checked; save(); toast(S.knownEx ? '苦手単語だけを新しく覚えるプランにしました' : '元に戻しました'); render(); };
+  $('v-auto').onchange = () => { S.set.auto = $('v-auto').checked; save(); };
+  $('v-sel').onchange = () => { S.set.voice = $('v-sel').value; save(); say('produce'); };
+  $('v-rate').onchange = () => { S.set.rate = +$('v-rate').value; save(); say('produce'); };
+  $('v-test').onclick = () => say('produce');
+  const box = $('d-box');
+  $('d-exp').onclick = () => { box.classList.remove('hide'); $('d-text').value = JSON.stringify(S); $('d-text').select(); };
+  $('d-imp').onclick = () => { box.classList.remove('hide'); $('d-text').value = ''; $('d-text').focus(); };
+  $('d-copy').onclick = () => { const v = $('d-text').value || JSON.stringify(S); navigator.clipboard ? navigator.clipboard.writeText(v).then(() => toast('コピーしました'), () => { $('d-text').select(); toast('選択したので、コピーしてください'); }) : ($('d-text').select(), toast('選択したので、コピーしてください')); };
+  $('d-file').onclick = () => { try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `w1900-backup-${today()}.json`; document.body.appendChild(a); a.click(); a.remove(); } catch (e) { toast('この画面ではファイル保存ができません。コピーを使ってください'); } };
+  $('d-pick').onchange = () => { const f = $('d-pick').files[0]; if (!f) return; f.text().then(t => { $('d-text').value = t; toast('ファイルを読みました。「このデータを読み込む」を押してください'); }); };
+  $('d-load').onclick = () => {
+    try { const r = JSON.parse($('d-text').value); if (!r || r.v !== 1 || typeof r.prog !== 'object') throw 0; const d = DEF(); S = { ...d, ...r, plan: { ...d.plan, ...r.plan }, set: { ...d.set, ...r.set }, rng: { ...d.rng, ...r.rng } }; save(); toast('読み込みました'); render(); }
+    catch (e) { toast('読み込めませんでした。書き出したデータをそのまま貼ってください'); }
+  };
+  $('d-reset').onclick = () => { const b = $('d-reset'); if (b.dataset.sure) { S = DEF(); save(); toast('学習データを消しました'); render(); } else { b.dataset.sure = '1'; b.textContent = 'もう一度押すと消えます'; } };
+}
+
+// =====================================================================
+//  学習セッション（全画面）
+// =====================================================================
+let Z = null;   // 今のセッション
+const sess = $('session');
+function openSession() { sess.classList.remove('hide'); document.body.style.overflow = 'hidden'; }
+function closeSession() { Z = null; stopAudio(); sess.classList.add('hide'); sess.innerHTML = ''; document.body.style.overflow = ''; render(); }
+
+// 新しく覚える：範囲を1セットずつ「見る → 答える」、最後まで自動で続ける
+function startNew(a, b, inc) {
+  const R = { a, b, size: S.set.size || 10, inc, done: 0, no: 0, seen: new Set() };
+  R.all = WORDS.filter(e => e.n >= a && e.n <= b && (inc || !known(e))).length;
+  if (!R.all) return toast('この範囲の単語はもう全部覚え始めています（「覚え始めた単語も出す」で出せます）');
+  Z = { kind: 'new', R, results: [], after: Z && Z.after };
+  openSession(); nextSet();
+}
+function nextSet() {
+  const R = Z.R, set = WORDS.filter(e => e.n >= R.a && e.n <= R.b && (R.inc ? !R.seen.has(e.n) : !known(e))).slice(0, R.size);
+  if (!set.length) return false;
+  for (const e of set) R.seen.add(e.n);
+  R.no++; Object.assign(Z, { phase: 'see', set, i: 0, queue: shuffle(set.slice()), total: set.length, wrong: [], done: false });
+  preload(set); preload(WORDS.filter(e => e.n > set[set.length - 1].n && e.n <= R.b).slice(0, R.size));
+  draw(); return true;
+}
+// 見るだけ（苦手の見直し）
+function startSee(items) { if (!items.length) return; Z = { kind: 'see', phase: 'see', set: items, i: 0, results: [] }; preload(items.slice(0, 20)); openSession(); draw(); }
+// 復習
+function startReview(after) {
+  const items = shuffle(dueList().map(n => BYN[n]));
+  if (!items.length) { if (after) after(); return; }
+  Z = { kind: 'rev', phase: 'ask', set: items, queue: items.slice(), total: items.length, wrong: [], results: [], done: false, after };
+  preload(items.slice(0, 20)); openSession(); draw();
+}
+// テスト
+function startTestRange(a, b, order) { let items = WORDS.filter(e => e.n >= a && e.n <= b); if (order === 'r') shuffle(items); startTest(items, `テスト No.${a}〜${b}`, [a, b]); }
+function startTest(items, label, ab) {
+  if (!items.length) return toast('出題できる単語がありません');
+  Z = { kind: 'test', label, ab, phase: 'ask', set: items, queue: items.slice(), total: items.length, wrong: [], results: [], done: false };
+  preload(items.slice(0, 20)); openSession(); draw();
+}
+
+function draw() {
+  if (!Z) return;
+  if (Z.phase === 'end') return drawEnd();
+  const see = Z.phase === 'see', e = see ? Z.set[Z.i] : Z.queue[0];
+  const R = Z.R;
+  let title, pct;
+  if (see) { title = `見る ${Z.i + 1} / ${Z.set.length}`; pct = (Z.i + 1) / Z.set.length; }
+  else { const left = Z.queue.length; title = `${Z.kind === 'rev' ? '復習' : Z.kind === 'test' ? 'テスト' : '思い出す'}　残り ${left}語`; pct = (Z.total - left) / Z.total; }
+  const sub = R ? `No.${R.a}〜${R.b}　${R.done}/${R.all}語済み・${R.no}セット目` : (Z.label || '');
+  const steps = Z.kind === 'new' ? `<div class="steps"><span class="${see ? 'on' : ''}">1 見る</span><span>›</span><span class="${see ? '' : 'on'}">2 答える</span></div>` : `<div class="steps"><span class="on">${Z.kind === 'rev' ? '復習' : Z.kind === 'test' ? 'テスト' : '見直し'}</span></div>`;
+  sess.innerHTML = `
+  <div class="top"><button class="icon-btn" id="z-x" aria-label="やめる">${ic('x')}</button><div class="t">${esc(title)}${sub ? `<small>${esc(sub)}</small>` : ''}</div></div>
+  <div class="progress"><i style="width:${Math.round(pct * 100)}%"></i></div>
+  <div class="stage">
+    <div class="fcard" id="z-card">
+      ${steps}
+      <div class="no">No.${e.n}</div>
+      <div class="word">${esc(e.w)}</div>
+      <button class="icon-btn" id="z-say" aria-label="発音を聞く">${ic('volume-2')}</button>
+      ${see ? `<div class="mean">${esc(e.m)}</div>
+        <div class="acts"><button class="btn" id="z-prev" ${Z.i === 0 ? 'disabled' : ''}>${ic('arrow-left')}前へ</button><button class="btn pri" id="z-next">${Z.i === Z.set.length - 1 ? (Z.kind === 'new' ? ic('square-pen') + '答えるへ' : ic('check') + 'おわる') : ic('arrow-right') + '次へ'}</button></div>`
+      : `<form id="z-form" autocomplete="off"><input id="z-in" placeholder="意味を入力" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="意味を入力"></form>
+        <div class="res" id="z-res"></div><div class="ans" id="z-ans"></div>
+        <div class="acts"><button class="btn pri" id="z-check">${ic('check')}答え合わせ</button>
+          <button class="btn hide" id="z-fix">${ic('circle-check')}正解にする</button>
+          <button class="btn bad hide" id="z-add">${ic('bookmark-plus')}苦手に入れる</button>
+          <button class="btn pri hide" id="z-next">${ic('arrow-right')}次へ</button></div>`}
+      <div class="keys">${see ? '<kbd>←</kbd><kbd>→</kbd> 前後　<kbd>Space</kbd> 発音　<kbd>Esc</kbd> やめる' : '<kbd>Enter</kbd> 答え合わせ・次へ　<kbd>Esc</kbd> やめる'}</div>
+    </div>
+    <aside class="info" id="z-info"></aside>
+  </div>`;
+  window.lucideFill && window.lucideFill();
+  $('z-x').onclick = quit; $('z-say').onclick = () => say(e.w);
+  autoSay(e.w);
+  if (see) {
+    showInfo(e);
+    $('z-prev').onclick = prev; $('z-next').onclick = next;
+    swipe($('z-card'));
+    $('z-next').focus({ preventScroll: true });
+  } else {
+    $('z-info').classList.add('hide');
+    Z.done = false;
+    $('z-form').onsubmit = ev => { ev.preventDefault(); check(); };
+    $('z-check').onclick = check; $('z-next').onclick = next; $('z-fix').onclick = fix; $('z-add').onclick = () => { addWeak(Z.last.w); $('z-add').disabled = true; $('z-add').innerHTML = ic('bookmark-check') + '苦手に入れました'; window.lucideFill && window.lucideFill(); $('z-next').focus(); };
+    const inp = $('z-in'); inp.focus({ preventScroll: true }); try { inp.scrollIntoView({ block: 'center' }); } catch (x) {}
+  }
+}
+function showInfo(e) {
+  const box = $('z-info'); if (!box) return; box.classList.remove('hide');
+  const v = EX[lc(e.w)];
+  if (!v) { box.innerHTML = `<h3>例文・使い方</h3><p class="sub" style="margin:0">この単語の例文はまだ入っていません。</p>`; return; }
+  const re = new RegExp('\\b(' + e.w.replace(/[^a-z]/gi, '') + '\\w*)', 'gi'), hl = t => esc(t).replace(re, '<mark>$1</mark>');
+  box.innerHTML = `<h3>例文</h3>${(v.ex || []).map(x => `<div class="en">${hl(x.en)}<button class="icon-btn plain" data-say="${esc(x.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(x.ja)}</p>`).join('')}
+    ${v.use ? `<h3>使い方</h3><p style="margin:0;font-weight:600">${esc(v.use)}</p>` : ''}
+    ${(v.syn || []).length ? `<h3>似た単語との違い</h3>${v.syn.map(x => `<p class="syn"><b>${esc(x.w)}</b>：${esc(x.diff)}</p>`).join('')}` : ''}`;
+  box.querySelectorAll('[data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
+  window.lucideFill && window.lucideFill();
+}
+function prev() { if (Z && Z.phase === 'see' && Z.i > 0) { Z.i--; draw(); } }
+function next() {
+  if (!Z) return;
+  if (Z.phase === 'see') {
+    if (Z.i < Z.set.length - 1) { Z.i++; return draw(); }
+    if (Z.kind === 'new') { Z.phase = 'ask'; Z.queue = shuffle(Z.set.slice()); return draw(); }
+    return closeSession();
+  }
+  if (!Z.done) return check();
+  if (Z.queue.length) return draw();
+  finishAsk();
+}
+function check() {
+  if (!Z || Z.phase !== 'ask') return;
+  if (Z.done) return next();
+  const e = Z.queue[0], v = $('z-in').value, ok = correct(v, e.m);
+  Z.done = true; Z.last = e; Z.undo = { prev: S.prog[e.n] ? { ...S.prog[e.n] } : null, wasWeak: isWeak(e.w), wasWrong: Z.wrong.includes(e) };
+  $('z-in').disabled = true;
+  $('z-res').textContent = ok ? '正解' : '不正解'; $('z-res').className = 'res ' + (ok ? 'ok' : 'ng');
+  $('z-ans').textContent = '正解：' + e.m;
+  Z.queue.shift();
+  if (Z.kind === 'rev') {
+    const p = S.prog[e.n] || { box: 0, start: today() }, st = p.start || today();
+    if (ok) { const b = (p.box || 0) + 1; setProg(e.n, b >= CYC.length ? { ...p, start: st, box: b, due: '', done: true } : { ...p, start: st, box: b, due: later(addTo(st, CYC[b]), plus(1)), done: false }); }
+    else { setProg(e.n, { start: today(), box: 0, due: plus(1), done: false }); addWeak(e.w); Z.wrong.push(e); $('z-ans').textContent += '（苦手に入れました。明日また出ます）'; }
+  } else if (Z.kind === 'new') {
+    if (!ok) { Z.queue.push(e); if (!Z.wrong.includes(e)) Z.wrong.push(e); }
+  } else {
+    if (!ok) Z.wrong.push(e);
+  }
+  Z.results.push({ e, v, ok });
+  $('z-check').classList.add('hide'); $('z-next').classList.remove('hide');
+  $('z-fix').classList.toggle('hide', ok);
+  if (!ok && Z.kind !== 'rev') { const inb = isWeak(e.w); $('z-add').classList.remove('hide'); $('z-add').disabled = inb; $('z-add').innerHTML = inb ? ic('bookmark-check') + '苦手に入っています' : ic('bookmark-plus') + '苦手に入れる'; }
+  window.lucideFill && window.lucideFill();
+  showInfo(e);
+  $('z-next').focus({ preventScroll: true });
+}
+function fix() {   // 漢字の変換ミスなど、自分で正解と判断したとき
+  const e = Z.last, u = Z.undo || {};
+  if (Z.kind === 'rev') {
+    const p = u.prev || { box: 0, start: today() }, st = p.start || today(), b = (p.box || 0) + 1;
+    setProg(e.n, b >= CYC.length ? { ...p, start: st, box: b, due: '', done: true } : { ...p, start: st, box: b, due: later(addTo(st, CYC[b]), plus(1)), done: false });
+    if (!u.wasWeak) delWeak(e.w);
+    Z.wrong = Z.wrong.filter(x => x !== e); $('z-ans').textContent = '正解：' + e.m;
+  } else if (Z.kind === 'new') {
+    const i = Z.queue.lastIndexOf(e); if (i >= 0) Z.queue.splice(i, 1);
+    if (!u.wasWrong) Z.wrong = Z.wrong.filter(x => x !== e);
+  } else Z.wrong = Z.wrong.filter(x => x !== e);
+  const r = Z.results[Z.results.length - 1]; if (r) r.ok = true;
+  $('z-res').textContent = '正解（自分で判定）'; $('z-res').className = 'res ok';
+  $('z-fix').classList.add('hide'); $('z-add').classList.add('hide'); $('z-next').focus();
+}
+function finishAsk() {
+  if (Z.kind === 'new') {
+    const t = today(); for (const e of Z.set) setProg(e.n, { start: t, box: 0, due: plus(1), done: false, nw: t });
+    Z.R.done += Z.set.length; const ns = Z.set.map(e => e.n); logAdd({ t: 'new', a: Math.min(...ns), b: Math.max(...ns), c: ns.length });
+    if (nextSet()) return;
+  } else if (Z.kind === 'rev') logAdd({ t: 'rev', c: Z.total, ok: Z.total - Z.wrong.length });
+  else if (Z.kind === 'test') { const ns = Z.set.map(e => e.n); logAdd({ t: 'test', a: Math.min(...ns), b: Math.max(...ns), c: Z.total, ok: Z.total - Z.wrong.length }); }
+  Z.phase = 'end'; draw();
+}
+function drawEnd() {
+  const k = Z.kind, wrong = k === 'new' ? [] : Z.wrong;
+  const big = k === 'new' ? `${Z.R.done}語` : `${Z.total - Z.wrong.length}/${Z.total}`;
+  const msg = k === 'new' ? `No.${Z.R.a}〜${Z.R.b} が終わりました。明日から復習に出ます。` : k === 'rev' ? (wrong.length ? '間違えた単語は苦手に入れて、明日また出します。' : '全部正解です。') : (wrong.length ? '間違えた単語を苦手に入れておきましょう。' : '全部正解です。');
+  sess.innerHTML = `<div class="done-card">
+    <div class="sub">${k === 'new' ? '新しく覚える' : k === 'rev' ? '復習' : esc(Z.label || 'テスト')}</div>
+    <div class="big" style="margin:8px 0">${big}</div>
+    <p style="font-weight:700">${msg}</p>
+    ${wrong.length ? `<table><tbody>${wrong.map((e, i) => `<tr><td style="width:3em" class="sub">${e.n}</td><td><b>${esc(e.w)}</b><div class="sub small">${esc(e.m)}</div><div class="warn small">${esc((Z.results.find(r => r.e === e) || {}).v || '（空欄）')}</div></td><td style="width:1%;white-space:nowrap">${isWeak(e.w) ? '<span class="sub small">苦手に入っています</span>' : `<button class="btn sm bad" data-w="${i}">${ic('bookmark-plus')}入れる</button>`}</td></tr>`).join('')}</tbody></table>` : ''}
+    <div class="flex" style="justify-content:center;margin-top:18px">
+      ${wrong.length && wrong.some(e => !isWeak(e.w)) ? `<button class="btn bad" id="e-all">${ic('bookmark-plus')}全部苦手に入れる</button>` : ''}
+      ${Z.after ? `<button class="btn pri" id="e-after">${ic('arrow-right')}今日の新しい単語へ</button>` : ''}
+      <button class="btn ${Z.after ? '' : 'pri'}" id="e-home">${ic('house')}ホームに戻る</button>
+    </div></div>`;
+  window.lucideFill && window.lucideFill();
+  sess.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { addWeak(wrong[+b.dataset.w].w); drawEnd(); });
+  if ($('e-all')) $('e-all').onclick = () => { wrong.forEach(e => addWeak(e.w)); drawEnd(); };
+  if ($('e-after')) $('e-after').onclick = () => { const f = Z.after; Z.after = null; f(); };
+  $('e-home').onclick = () => { closeSession(); go('home'); };
+  $('e-home').focus();
+}
+function quit() {
+  if (Z && Z.kind === 'new' && Z.R.done) toast(`終わったセット（${Z.R.done}語）は保存しました`);
+  closeSession();
+}
+function swipe(el) {
+  let x0 = null, y0 = 0;
+  el.addEventListener('touchstart', ev => { const t = ev.touches[0]; x0 = t.clientX; y0 = t.clientY; }, { passive: true });
+  el.addEventListener('touchend', ev => { if (x0 == null) return; const t = ev.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0; x0 = null; if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) (dx < 0 ? next : prev)(); }, { passive: true });
+}
+addEventListener('keydown', ev => {
+  if (!Z || sess.classList.contains('hide')) return;
+  const inInput = ev.target && ev.target.id === 'z-in';
+  if (ev.key === 'Escape') { ev.preventDefault(); return quit(); }
+  if (Z.phase === 'see') {
+    if (ev.key === 'ArrowRight' || ev.key === 'Enter') { ev.preventDefault(); next(); }
+    else if (ev.key === 'ArrowLeft') { ev.preventDefault(); prev(); }
+    else if (ev.key === ' ') { ev.preventDefault(); say(Z.set[Z.i].w); }
+  } else if (Z.phase === 'ask' && Z.done && ev.key === 'Enter' && !inInput && ev.target.tagName !== 'BUTTON') { ev.preventDefault(); next(); }
+  else if (Z.phase === 'ask' && Z.done && ev.key === ' ' && ev.target.tagName !== 'BUTTON') { ev.preventDefault(); Z.last && say(Z.last.w); }
+});
+
+// =====================================================================
+//  はじめる
+// =====================================================================
+document.querySelectorAll('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.tab));
+addEventListener('hashchange', route);
+try { speechSynthesis.addEventListener('voiceschanged', () => { if (tab === 'settings' && !Z) renderSettings(); }); } catch (e) {}
+// 日付が変わったら表示を更新
+let lastDay = today();
+setInterval(() => { if (today() !== lastDay) { lastDay = today(); if (!Z) render(); } }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== lastDay) { lastDay = today(); if (!Z) render(); } });
+route();
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

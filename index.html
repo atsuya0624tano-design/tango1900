@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>単語1900</title>
+<meta name="description" content="英単語を「見る→答える」で覚えて、1・3・7・14・28日目に復習する単語アプリ。テストの日から毎日の予定を自動で作り、苦手単語・記録・発音つき。">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="単語1900">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main>
+  <section class="screen" id="s-home"></section>
+  <section class="screen hide" id="s-learn"></section>
+  <section class="screen hide" id="s-weak"></section>
+  <section class="screen hide" id="s-stats"></section>
+  <section class="screen hide" id="s-settings"></section>
+</main>
+
+<nav class="tabbar" aria-label="メニュー" id="tabbar">
+  <button data-tab="home" aria-current="page"><span id="ti-home"></span>ホーム<span class="badge hide" id="badge-home"></span></button>
+  <button data-tab="learn"><span id="ti-learn"></span>学習</button>
+  <button data-tab="weak"><span id="ti-weak"></span>苦手</button>
+  <button data-tab="stats"><span id="ti-stats"></span>記録</button>
+  <button data-tab="settings"><span id="ti-settings"></span>設定</button>
+</nav>
+
+<div class="session hide" id="session" role="dialog" aria-modal="true" aria-label="学習"></div>
+
+<script src="icons.js"></script>
+<script src="words.js"></script>
+<script src="examples.js"></script>
+<script>
+{const m={home:'house',learn:'graduation-cap',weak:'bookmark',stats:'chart-column',settings:'settings'};for(const k in m){const el=document.getElementById('ti-'+k);if(el)el.outerHTML=window.icon(m[k])}}
+</script>
+<script src="app.js"></script>
+</body>
+</html>
