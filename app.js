@@ -22,7 +22,10 @@ const dlabel = t => { const x = pd(t); return `${x.getMonth() + 1}/${x.getDate()
 // =====================================================================
 //  単語データ
 // =====================================================================
-const WORDS = (window.WORDS || [])
+// 単語リスト：設定で読み込んだリスト（この端末に保存）があればそれを、なければ words.js を使う
+const WKEY = 'w1900-words-v1';
+const IMPORTED = (() => { try { const a = JSON.parse(localStorage.getItem(WKEY) || 'null'); return Array.isArray(a) && a.length ? a : null; } catch (e) { return null; } })();
+const WORDS = (IMPORTED || window.WORDS || [])
   .map(r => Array.isArray(r) ? { n: +r[0], w: String(r[1] || '').trim(), m: String(r[2] || '').trim() } : { n: +r.n, w: String(r.w || '').trim(), m: String(r.m || '').trim() })
   .filter(e => e.n > 0 && e.w && e.m)
   .sort((a, b) => a.n - b.n);
@@ -169,7 +172,7 @@ function getBlob(src) {
   if (!BLOB[src]) BLOB[src] = fetch(src).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); }).then(b => (BURL[src] = URL.createObjectURL(b))).catch(e => { delete BLOB[src]; throw e; });
   return BLOB[src];
 }
-function preload(words) { for (const e of words || []) { const w = lc(e.w || e); if (EX[w]) { getBlob('audio/w/' + encodeURIComponent(w) + '.mp3').catch(() => {}); (EX[w].ex || []).forEach((x, i) => getBlob(`audio/e/${encodeURIComponent(w)}-${i + 1}.mp3`).catch(() => {})); } } }
+function preload(words) { try { hqPrefetch((words || []).map(e => e.w || e)); (words || []).slice(0, 12).forEach(e => { if (e && e.w && !EX[lc(e.w)]) onlineInfo(e.w).catch(() => {}); }); } catch (x) {} for (const e of words || []) { const w = lc(e.w || e); if (EX[w]) { getBlob('audio/w/' + encodeURIComponent(w) + '.mp3').catch(() => {}); (EX[w].ex || []).forEach((x, i) => getBlob(`audio/e/${encodeURIComponent(w)}-${i + 1}.mp3`).catch(() => {})); } } }
 let sayId = 0;
 function stopAudio() { try { speechSynthesis.cancel(); } catch (e) {} try { if (player) player.pause(); } catch (e) {} }
 function ttsSay(text, id) {
@@ -181,23 +184,130 @@ function ttsSay(text, id) {
     speechSynthesis.speak(u);
   } catch (e) {}
 }
+// ---- 高品質の声（Kokoro）をブラウザの中で作る。作った音声は端末に保存して使い回す
+const HQ = { worker: null, state: 'off', loaded: 0, total: 0, err: '', wait: {}, seq: 0, bulk: null };
+const idb = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => { try { const r = indexedDB.open('w1900', 1); r.onupgradeneeded = () => r.result.createObjectStore('audio'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }));
+  const tx = (mode, fn) => open().then(db => new Promise((res, rej) => { const t = db.transaction('audio', mode), st = t.objectStore('audio'), r = fn(st); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); }));
+  return { get: k => tx('readonly', st => st.get(k)).catch(() => null), put: (k, v) => tx('readwrite', st => st.put(v, k)).catch(() => null), count: () => tx('readonly', st => st.count()).catch(() => 0), clear: () => tx('readwrite', st => st.clear()).catch(() => null) };
+})();
+const hqKey = t => 'am_michael|' + String(t).trim();
+function hqStart() {
+  if (HQ.worker || !('Worker' in window)) return;
+  try {
+    HQ.worker = new Worker('tts-worker.js', { type: 'module' });
+    HQ.state = 'loading'; HQ.err = '';
+    const files = {};
+    HQ.worker.onmessage = e => {
+      const m = e.data || {};
+      if (m.type === 'progress') { files[m.file] = [m.loaded, m.total]; HQ.loaded = Object.values(files).reduce((s, f) => s + f[0], 0); HQ.total = Object.values(files).reduce((s, f) => s + f[1], 0); hqUI(); }
+      else if (m.type === 'ready') { HQ.state = 'ready'; S.set.hq = true; save(); hqUI(); }
+      else if (m.type === 'error') { HQ.state = 'error'; HQ.err = m.message; HQ.worker.terminate(); HQ.worker = null; hqUI(); }
+      else if (m.type === 'audio') { idb.put(hqKey(m.text), m.blob); const w = HQ.wait[m.id]; delete HQ.wait[m.id]; if (w) w.res(m.blob); }
+      else if (m.type === 'genError') { const w = HQ.wait[m.id]; delete HQ.wait[m.id]; if (w) w.rej(new Error(m.message)); }
+    };
+    HQ.worker.onerror = () => { HQ.state = 'error'; HQ.err = 'この端末では高品質の声を動かせませんでした'; hqUI(); };
+    HQ.worker.postMessage({ type: 'load' });
+  } catch (e) { HQ.state = 'error'; HQ.err = String(e.message || e); }
+}
+const hqPending = {};
+function hqMake(text) {   // 保存済みならそれを、なければ作る
+  const k = hqKey(text);
+  if (hqPending[k]) return hqPending[k];
+  return (hqPending[k] = idb.get(k).then(b => {
+    if (b) return b;
+    if (!HQ.worker) throw new Error('not ready');
+    return new Promise((res, rej) => { const id = ++HQ.seq; HQ.wait[id] = { res, rej }; HQ.worker.postMessage({ type: 'gen', id, text: String(text).trim(), voice: 'am_michael', speed: 0.9 }); });
+  }).finally(() => { delete hqPending[k]; }));
+}
+function hqPrefetch(texts) { if (HQ.worker) for (const t of texts) if (t && !recSrc(t)) hqMake(t).catch(() => {}); }
+function hqUI() { if (tab === 'settings' && !Z) { const el = $('hq-status'); if (el) el.innerHTML = hqStatusText(); const b = $('hq-go'); if (b) { b.disabled = HQ.state === 'loading'; b.textContent = HQ.state === 'ready' ? '使えます' : HQ.state === 'error' ? 'もう一度' : 'ダウンロード（約90MB）'; } const a = $('hq-all'); if (a) a.disabled = HQ.state !== 'ready'; } }
+function hqStatusText() {
+  if (HQ.state === 'ready') return '<span class="ok">使えます</span>';
+  if (HQ.state === 'loading') return HQ.total ? `ダウンロード中 ${Math.round(HQ.loaded / 1048576)} / ${Math.round(HQ.total / 1048576)}MB` : '準備中…';
+  if (HQ.state === 'error') return `<span class="warn">使えませんでした（${esc(HQ.err).slice(0, 80)}）</span>`;
+  return 'まだダウンロードしていません';
+}
+function playBlobUrl(url, text, id, onFail) {
+  if (id !== sayId || !player) return;
+  let settled = false; const fb = () => { if (settled || id !== sayId) return; settled = true; onFail(); };
+  try {
+    player.pause(); player.src = url; player.playbackRate = Math.max(0.5, Math.min(1.5, (S.set.rate || 0.9) / 0.9));
+    player.onplaying = () => { settled = true; }; player.onerror = fb;
+    const p = player.play(); if (p && p.catch) p.catch(fb);
+    setTimeout(fb, 2500);
+  } catch (e) { fb(); }
+}
 function say(text) {
   if (!text) return; const id = ++sayId; stopAudio();
-  const src = S.set.voice === 'rec' ? recSrc(text) : null;
-  if (!src || !player) return ttsSay(text, id);
-  const go = url => {
+  const device = () => ttsSay(text, id);
+  if (S.set.voice !== 'rec' || !player) return device();
+  const src = recSrc(text);
+  if (src) { if (BURL[src]) playBlobUrl(BURL[src], text, id, device); else getBlob(src).then(u => playBlobUrl(u, text, id, device)).catch(device); return; }
+  // 録音がない単語：端末に保存した高品質の声 → 作る → だめなら端末の声
+  idb.get(hqKey(text)).then(b => {
     if (id !== sayId) return;
-    let settled = false; const fb = () => { if (settled || id !== sayId) return; settled = true; ttsSay(text, id); };
-    try {
-      player.pause(); player.src = url; player.playbackRate = Math.max(0.5, Math.min(1.5, (S.set.rate || 0.9) / 0.9));
-      player.onplaying = () => { settled = true; }; player.onerror = fb;
-      const p = player.play(); if (p && p.catch) p.catch(fb);
-      setTimeout(fb, 2500);
-    } catch (e) { fb(); }
-  };
-  if (BURL[src]) go(BURL[src]); else getBlob(src).then(go).catch(() => ttsSay(text, id));
+    if (b) return playBlobUrl(URL.createObjectURL(b), text, id, device);
+    if (HQ.state !== 'ready') return device();
+    let done = false; const t = setTimeout(() => { if (!done) { done = true; device(); } }, 7000);
+    hqMake(text).then(bl => { if (done || id !== sayId) return; done = true; clearTimeout(t); playBlobUrl(URL.createObjectURL(bl), text, id, device); }).catch(() => { if (!done) { done = true; clearTimeout(t); device(); } });
+  });
 }
 const autoSay = w => { if (S.set.auto) say(w); };
+
+// =====================================================================
+//  例文（Tatoeba：人が書いた英文と日本語訳）と英語の辞書（Free Dictionary API / Wiktionary）
+// =====================================================================
+const OKEY = 'w1900-online-v1';
+let ONLINE = (() => { try { return JSON.parse(localStorage.getItem(OKEY) || '{}'); } catch (e) { return {}; } })();
+const onlineSave = () => { try { localStorage.setItem(OKEY, JSON.stringify(ONLINE)); } catch (e) { ONLINE = {}; } };
+const onlinePending = {};
+const POS = { noun: '名詞', verb: '動詞', adjective: '形容詞', adverb: '副詞', preposition: '前置詞', conjunction: '接続詞', pronoun: '代名詞', interjection: '間投詞' };
+async function getTatoeba(w) {
+  const pick = d => (d || []).map(s => ({ en: s.text, ja: ((s.translations || []).flat().find(t => t && t.lang === 'jpn') || {}).text, lic: s.license }))
+    .filter(x => x.en && x.ja && x.lic !== 'PROBLEM').map(x => ({ ...x, n: x.en.split(/\s+/).length }))
+    .sort((a, b) => Math.abs(a.n - 9) - Math.abs(b.n - 9)).slice(0, 2).map(({ en, ja }) => ({ en, ja }));
+  const q = async query => { const r = await fetch('https://api.tatoeba.org/v1/sentences?' + new URLSearchParams({ lang: 'eng', q: query, 'trans:lang': 'jpn', showtrans: 'matching', sort: 'relevance', limit: '30' })); if (!r.ok) throw new Error(r.status); return pick((await r.json()).data); };
+  let ex = await q('=' + w); if (ex.length < 2) { const more = await q(w); for (const x of more) if (ex.length < 2 && !ex.some(y => y.en === x.en)) ex.push(x); }
+  return ex;
+}
+async function getDict(w) {
+  const r = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(w));
+  if (r.status === 404) return { pos: [], syn: [] };
+  if (!r.ok) throw new Error(r.status);
+  const j = await r.json(), pos = [], syn = new Set();
+  for (const ent of j || []) for (const m of ent.meanings || []) {
+    if (pos.length < 3 && !pos.some(p => p.p === m.partOfSpeech) && m.definitions && m.definitions[0]) pos.push({ p: m.partOfSpeech, d: m.definitions[0].definition });
+    for (const x of [...(m.synonyms || []), ...((m.definitions || []).flatMap(d => d.synonyms || []))]) if (syn.size < 6 && x.toLowerCase() !== w) syn.add(x);
+  }
+  return { pos, syn: [...syn] };
+}
+function onlineInfo(word) {
+  const w = lc(word);
+  if (ONLINE[w] && ONLINE[w].t > Date.now() - 1000 * 60 * 60 * 24 * 60) return Promise.resolve(ONLINE[w]);
+  if (onlinePending[w]) return onlinePending[w];
+  return (onlinePending[w] = Promise.allSettled([getTatoeba(w), getDict(w)]).then(([a, b]) => {
+    const v = { t: Date.now(), ex: a.status === 'fulfilled' ? a.value : null, dict: b.status === 'fulfilled' ? b.value : null };
+    if (v.ex || v.dict) { ONLINE[w] = v; onlineSave(); }
+    if (v.ex) hqPrefetch(v.ex.map(x => x.en));
+    return v;
+  }).finally(() => { delete onlinePending[w]; }));
+}
+
+// 単語リストの読み取り（「1 create — を創り出す」「1\tcreate\t意味」「1,create,意味」など）
+function parseWords(text) {
+  const out = [], seen = new Set();
+  for (let line of String(text).split(/\r?\n/)) {
+    line = line.replace(/^\s*\d+\t(?=\d)/, '').trim(); if (!line) continue;   // 先頭の行番号（コピー時に付くもの）を外す
+    let m = line.match(/^(\d{1,5})[\s.,:：、]+([A-Za-z][A-Za-z'’.\- ]*?)\s*(?:—|–|―|-{1,2}|:|：|\t|,|\s{2,})\s*(.+)$/);
+    if (!m) m = line.match(/^(\d{1,5})\s+([A-Za-z][A-Za-z'’\-]*)\s+(.+)$/);
+    if (!m) continue;
+    const n = +m[1], w = m[2].trim(), mean = m[3].trim();
+    if (!n || !w || !mean || seen.has(n)) continue; seen.add(n); out.push([n, w, mean]);
+  }
+  return out.sort((a, b) => a[0] - b[0]);
+}
 
 // =====================================================================
 //  小物
@@ -241,6 +351,7 @@ function renderHome() {
   const todayNew = r0 ? r0.nw : [], fin = r0 && r0.fin;
   el.innerHTML = `
   <h1>${esc(APP)}</h1>
+  ${IMPORTED ? '' : `<div class="group"><div class="card pad"><p style="margin:0 0 4px;font-weight:800">今はサンプルの${WORDS.length}語です</p><p class="sub" style="margin:0 0 12px">「設定 → 単語リスト」で自分のリストを読み込むと、全部の機能がそのまま使えます。</p><button class="btn pri" id="h-import">${ic('upload')}単語リストを読み込む</button></div></div>`}
   <div class="hero">
     <div class="date">今日 ${dlabel(today())}${S.plan.test && PL.days > 0 ? `　テストまであと${PL.days}日` : ''}</div>
     <div class="count">
@@ -266,6 +377,7 @@ function renderHome() {
     <div class="card">${rc.length ? rc.map(i => `<div class="row"><span class="grow">${esc(logLine(i))}</span><span class="val small">${dlabel(i.d)}</span></div>`).join('') : '<div class="row sub">まだありません</div>'}</div>
   </div>`;
   $('h-go').onclick = () => startToday();
+  if ($('h-import')) $('h-import').onclick = () => { go('settings'); setTimeout(() => { const b = $('w-open'); if (b) { b.click(); $('w-box').scrollIntoView({ block: 'center' }); } }, 50); };
 }
 function emptyWords() {
   return `<div class="group"><div class="card pad"><p style="margin:0 0 6px;font-weight:800">単語がまだ入っていません</p><p class="sub" style="margin:0">words.js に単語を入れると使えるようになります。書き方は words.js の上に書いてあります。</p></div></div>`;
@@ -444,12 +556,24 @@ function renderSettings() {
       <div class="row"><label for="p-kx">苦手単語以外は全部覚えた</label><input type="checkbox" class="switch" id="p-kx" ${S.knownEx ? 'checked' : ''}></div>
     </div><div class="foot">${PL ? (PL.err ? `<span class="warn">${esc(PL.err)}</span>` : `まだ覚えていない ${PL.left}語 → 1日 ${PL.per}語ずつ${PL.lastNew ? `、${dlabel(PL.lastNew.d)}に新しい単語が終わります` : ''}。`) : ''}「1日の新しい単語」を空欄にすると、テストの日に合わせて自動で割り振ります。</div></div>
     ${PL && PL.rows.length ? `<div class="group"><h2>テストまでの予定</h2><div class="card">${PL.rows.map((r, i) => `<div class="row"><span style="width:6.6em;flex:none;font-weight:${i < 2 ? 900 : 600};color:${i === 0 ? 'var(--blue)' : 'inherit'}">${dlabel(r.d)}</span><span class="grow sub small">${r.nw.length ? `新しく ${r.nw.length}語 ${rng(r.nw)}` : r.fin ? `総復習 No.${r.fin[0]}〜${r.fin[1]}` : '新しい単語なし'}</span><span class="val">${r.nw.length + r.rev}語</span></div>`).join('')}</div><div class="foot">右の数は、その日の新しい単語と復習の合計です。</div></div>` : ''}
+    <div class="group"><h2>単語リスト</h2><div class="card">
+      <div class="row"><span class="grow">今のリスト</span><span class="val">${IMPORTED ? '読み込んだリスト' : 'サンプル'}・${WORDS.length}語（No.${MINN}〜${MAXN}）</span></div>
+      <div class="row"><span class="grow">単語リストを読み込む</span><button class="btn sm pri" id="w-open">${ic('upload')}読み込む</button></div>
+      ${IMPORTED ? `<div class="row"><span class="grow">サンプルに戻す</span><button class="btn sm" id="w-clear">戻す</button></div>` : ''}
+    </div><div class="foot">「1 create — を創り出す；を引き起こす」のように1行1語で貼ります。番号・英単語・意味の間は「—」「タブ」「スペース」どれでもOK。リストはこの端末の中だけに保存されます。</div>
+    <div id="w-box" class="card pad hide" style="margin-top:10px">
+      <textarea id="w-text" rows="8" placeholder="1 create — を創り出す；を引き起こす&#10;2 increase — 増加する；を増やす" aria-label="単語リスト"></textarea>
+      <div class="flex" style="margin-top:10px"><label class="btn sm" style="cursor:pointer">${ic('file-up')}ファイルを選ぶ<input id="w-pick" type="file" accept=".txt,.csv,.tsv,text/plain" class="hide"></label><button class="btn sm pri" id="w-load">このリストを使う</button></div>
+      <p class="sub small" id="w-msg" style="margin:10px 0 0"></p>
+    </div></div>
     <div class="group"><h2>音声</h2><div class="card">
       <div class="row"><label for="v-auto">単語を自動で読み上げる</label><input type="checkbox" class="switch" id="v-auto" ${S.set.auto ? 'checked' : ''}></div>
-      <div class="row"><label for="v-sel">声</label><select id="v-sel" style="max-width:60%"><option value="rec">クラウドで録音した声（男性）</option>${vs.map(v => `<option value="v:${esc(v.name)}">${esc(v.name.replace(/Microsoft |Online |\(Natural\)/g, '').trim())}${MALE.test(v.name) ? '（男性）' : ''}</option>`).join('')}</select></div>
+      <div class="row"><label for="v-sel">声</label><select id="v-sel" style="max-width:60%"><option value="rec">高品質の男性の声（Michael）</option>${vs.map(v => `<option value="v:${esc(v.name)}">${esc(v.name.replace(/Microsoft |Online |\(Natural\)/g, '').trim())}${MALE.test(v.name) ? '（男性）' : ''}</option>`).join('')}</select></div>
       <div class="row"><label for="v-rate">速さ</label><select id="v-rate">${[[0.7, 'ゆっくり'], [0.9, 'ふつう'], [1.1, '少し速い']].map(([v, t]) => `<option value="${v}" ${Math.abs((S.set.rate || 0.9) - v) < .01 ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      <div class="row"><span class="grow">試しに聞く</span><button class="btn sm" id="v-test">${ic('volume-2')}produce</button></div>
-    </div><div class="foot">録音した声がない単語は、端末に入っている英語の声（男性の声を優先）で読みます。</div></div>
+      <div class="row"><span class="grow">試しに聞く</span><button class="btn sm" id="v-test">${ic('volume-2')}produce</button><button class="btn sm" id="v-test2">${ic('volume-2')}explore</button></div>
+      <div class="row"><div class="grow">全部の単語を高品質の声にする<div class="sub small" id="hq-status">${hqStatusText()}</div></div><button class="btn sm pri" id="hq-go" ${HQ.state === 'loading' ? 'disabled' : ''}>${HQ.state === 'ready' ? '使えます' : 'ダウンロード（約90MB）'}</button></div>
+      <div class="row"><div class="grow">全部の単語の音声を先に作る<div class="sub small" id="hq-bulk">オフラインでも鳴るように、端末に保存しておきます</div></div><button class="btn sm" id="hq-all" ${HQ.state === 'ready' ? '' : 'disabled'}>${HQ.bulk ? 'とめる' : '作る'}</button></div>
+    </div><div class="foot">苦手単語とその例文は、前もって録音した声で読みます。ほかの単語と例文は、ダウンロードした高品質の声をこの端末の中で動かして作ります（最初の1回だけダウンロード。Wi-Fiがおすすめ）。準備ができるまでは端末の英語の声で読みます。</div></div>
     <div class="group"><h2>データ</h2><div class="card">
       <div class="row"><span class="grow">単語リスト</span><span class="val">${WORDS.length}語（No.${MINN}〜${MAXN}）</span></div>
       <div class="row"><span class="grow">例文と録音</span><span class="val">${Object.keys(EX).filter(w => BYW[w]).length}語</span></div>
@@ -473,6 +597,28 @@ function renderSettings() {
   $('v-sel').onchange = () => { S.set.voice = $('v-sel').value; save(); say('produce'); };
   $('v-rate').onchange = () => { S.set.rate = +$('v-rate').value; save(); say('produce'); };
   $('v-test').onclick = () => say('produce');
+  $('v-test2').onclick = () => say('explore');
+  $('hq-go').onclick = () => { if (HQ.state === 'ready') return say('explore'); if (HQ.state === 'error') { HQ.worker = null; HQ.state = 'off'; } S.set.hq = true; save(); hqStart(); hqUI(); };
+  $('hq-all').onclick = () => {
+    if (HQ.bulk) { HQ.bulk.stop = true; return; }
+    const list = WORDS.map(e => e.w).filter(w => !recSrc(w)); const job = HQ.bulk = { stop: false, i: 0 }; $('hq-all').textContent = 'とめる';
+    (async () => {
+      for (const w of list) { if (job.stop) break; try { await hqMake(w); } catch (e) {} job.i++; const el = $('hq-bulk'); if (el) el.textContent = `${job.i} / ${list.length}語 できました`; }
+      HQ.bulk = null; const b = $('hq-all'); if (b) b.textContent = '作る'; toast(job.stop ? '途中でとめました（できた分は保存済み）' : '全部の単語の音声ができました');
+    })();
+  };
+  $('w-open').onclick = () => { $('w-box').classList.remove('hide'); $('w-text').focus(); };
+  if ($('w-clear')) $('w-clear').onclick = () => { try { localStorage.removeItem(WKEY); } catch (e) {} location.reload(); };
+  $('w-pick').onchange = () => { const f = $('w-pick').files[0]; if (f) f.text().then(t => { $('w-text').value = t; $('w-msg').textContent = 'ファイルを読みました。「このリストを使う」を押してください'; }); };
+  $('w-load').onclick = () => {
+    const got = parseWords($('w-text').value);
+    if (got.length < 1) { $('w-msg').innerHTML = '<span class="warn">読み込めませんでした。「1 create — を創り出す」のように、番号・英単語・意味を1行ずつ書いてください。</span>'; return; }
+    try { localStorage.setItem(WKEY, JSON.stringify(got)); } catch (e) { $('w-msg').innerHTML = '<span class="warn">保存できませんでした（ブラウザの保存領域が足りません）</span>'; return; }
+    const ns = new Set(got.map(r => r[0])), max = Math.max(...ns), miss = []; for (let i = 1; i <= max; i++) if (!ns.has(i)) miss.push(i);
+    $('w-msg').textContent = `${got.length}語を読み込みました${miss.length ? `（抜けている番号：${miss.slice(0, 5).join(', ')}${miss.length > 5 ? ' ほか' + (miss.length - 5) + '個' : ''}）` : ''}。画面を読み込み直します…`;
+    S.plan.from = Math.min(...ns); S.plan.to = max; S.rng.learn = [S.plan.from, Math.min(max, S.plan.from + 99)]; S.rng.test = [...S.rng.learn]; save();
+    setTimeout(() => { location.hash = 'home'; location.reload(); }, 900);
+  };
   const box = $('d-box');
   $('d-exp').onclick = () => { box.classList.remove('hide'); $('d-text').value = JSON.stringify(S); $('d-text').select(); };
   $('d-imp').onclick = () => { box.classList.remove('hide'); $('d-text').value = ''; $('d-text').focus(); };
@@ -577,8 +723,22 @@ function draw() {
 function showInfo(e) {
   const box = $('z-info'); if (!box) return; box.classList.remove('hide');
   const v = EX[lc(e.w)];
-  if (!v) { box.innerHTML = `<h3>例文・使い方</h3><p class="sub" style="margin:0">この単語の例文はまだ入っていません。</p>`; return; }
   const re = new RegExp('\\b(' + e.w.replace(/[^a-z]/gi, '') + '\\w*)', 'gi'), hl = t => esc(t).replace(re, '<mark>$1</mark>');
+  if (!v) {
+    const paint = o => {
+      if (!$('z-info') || box !== $('z-info') || box.dataset.w !== e.w) return;
+      const ex = o && o.ex, d = o && o.dict;
+      box.innerHTML = `<h3>例文</h3>${!o ? '<p class="sub" style="margin:0">例文を探しています…</p>' : ex && ex.length ? ex.map(x => `<div class="en">${hl(x.en)}<button class="icon-btn plain" data-say="${esc(x.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(x.ja)}</p>`).join('') : `<p class="sub" style="margin:0">${ex ? 'この単語の例文は見つかりませんでした。' : '例文を取得できませんでした（ネットにつながっていないかもしれません）。'}</p>`}
+        ${d && d.pos.length ? `<h3>英語の意味</h3>${d.pos.map(p => `<p class="syn"><b>${esc(POS[p.p] || p.p)}</b>：${esc(p.d)}</p>`).join('')}` : ''}
+        ${d && d.syn.length ? `<h3>似た単語（英語）</h3><p class="syn">${d.syn.map(x => `<button class="btn sm" data-say="${esc(x)}" style="margin:0 6px 6px 0">${esc(x)}</button>`).join('')}</p>` : ''}
+        <p class="sub small" style="margin-top:12px">例文：<a href="https://tatoeba.org" target="_blank" rel="noopener">Tatoeba</a>（CC BY 2.0 FR）　英語の意味：<a href="https://dictionaryapi.dev" target="_blank" rel="noopener">Free Dictionary API</a>（Wiktionary, CC BY-SA）</p>`;
+      box.querySelectorAll('[data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
+    };
+    box.dataset.w = e.w; paint(ONLINE[lc(e.w)] || null);
+    if (!ONLINE[lc(e.w)]) onlineInfo(e.w).then(paint).catch(() => paint({ ex: null, dict: null }));
+    return;
+  }
+  box.dataset.w = e.w;
   box.innerHTML = `<h3>例文</h3>${(v.ex || []).map(x => `<div class="en">${hl(x.en)}<button class="icon-btn plain" data-say="${esc(x.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(x.ja)}</p>`).join('')}
     ${v.use ? `<h3>使い方</h3><p style="margin:0;font-weight:600">${esc(v.use)}</p>` : ''}
     ${(v.syn || []).length ? `<h3>似た単語との違い</h3>${v.syn.map(x => `<p class="syn"><b>${esc(x.w)}</b>：${esc(x.diff)}</p>`).join('')}` : ''}`;
@@ -699,6 +859,7 @@ try { speechSynthesis.addEventListener('voiceschanged', () => { if (tab === 'set
 let lastDay = today();
 setInterval(() => { if (today() !== lastDay) { lastDay = today(); if (!Z) render(); } }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== lastDay) { lastDay = today(); if (!Z) render(); } });
+if (S.set.hq) hqStart();
 route();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
