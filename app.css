@@ -15,6 +15,17 @@
   --green:light-dark(#1f7a34,#30db5b);
   --green-bg:light-dark(#248a3d,#248a3d);
   --orange:light-dark(#b23000,#ffb340);
+  /* 4色の覚え具合（点・棒・チップの色） */
+  --lv0:light-dark(#e0182d,#ff5a5f);
+  --lv1:light-dark(#f2b200,#ffd60a);
+  --lv2:light-dark(#1f9d45,#30d158);
+  --lv3:light-dark(#0055ff,#409cff);
+  --lv0-bg:light-dark(#ffe3e5,#3d1416);
+  --lv1-bg:light-dark(#fff3c4,#3a3110);
+  --lv2-bg:light-dark(#dcf5e3,#12321c);
+  --lv3-bg:light-dark(#dde8ff,#112544);
+  --todo:light-dark(#b23000,#ffb340);
+  --todo-bg:light-dark(#fff0e6,#3a2410);
   --tab:light-dark(rgba(249,249,251,.94),rgba(22,22,24,.94));
   --r:14px;
   --safe-b:env(safe-area-inset-bottom,0px);
@@ -158,3 +169,16 @@ textarea{width:100%;font-size:14px;font-family:ui-monospace,Menlo,monospace}
 
 /* トースト（文字だけ。動きなし） */
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + var(--safe-b));z-index:60;background:rgba(30,30,32,.94);color:#fff;font-weight:700;font-size:15px;padding:10px 16px;border-radius:14px;max-width:calc(100% - 32px)}
+
+/* ---------- 4色の覚え具合 ---------- */
+.lv0{--c:var(--lv0);--cb:var(--lv0-bg)}.lv1{--c:var(--lv1);--cb:var(--lv1-bg)}.lv2{--c:var(--lv2);--cb:var(--lv2-bg)}.lv3{--c:var(--lv3);--cb:var(--lv3-bg)}
+.meter i.lv0,.meter i.lv1,.meter i.lv2,.meter i.lv3,.legend i.lv0,.legend i.lv1,.legend i.lv2,.legend i.lv3{background:var(--c)}
+.lv{display:inline-flex;align-items:center;gap:5px;background:var(--cb);color:var(--ink);font-size:13px;font-weight:800;border-radius:999px;padding:2px 10px 2px 8px;vertical-align:1px}
+.lv i{width:9px;height:9px;border-radius:50%;background:var(--c)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--c);flex:none;margin-right:10px}
+.miss{display:inline-block;margin-left:8px;font-size:13px;font-weight:900;color:var(--red);font-variant-numeric:tabular-nums}
+.hero .count div.todo{background:var(--todo-bg)}
+.hero .count div.todo b{color:var(--todo)}
+.hero .range svg{width:16px;height:16px;vertical-align:-2px;margin-right:4px}
+.fcard .word.je{font-size:28px;line-height:1.35}
+@media(max-width:600px){.fcard .word.je{font-size:24px}}

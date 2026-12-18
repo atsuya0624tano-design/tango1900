@@ -48,7 +48,8 @@ const DEF = () => ({
   log: {},               // { 日付: [ {t:'new'|'rev'|'test'|'reg', a, b, c, ok, k} ] }
   plan: { test: plusDays(30), from: MINN, to: MAXN, daily: 0, final: 3 },
   knownEx: false,
-  set: { auto: true, voice: 'rec', rate: 0.9, size: 10, order: 'r', inc: false },
+  miss: {},             // { 番号: 間違えた回数 }
+  set: { auto: true, voice: 'rec', rate: 0.9, size: 10, order: 'r', inc: false, dir: 'ej', retry: true, fit: true, lorder: 's', wsort: 'n' },
   rng: { learn: [MINN, Math.min(MAXN, MINN + 99)], test: [MINN, Math.min(MAXN, MINN + 99)] },
 });
 function plusDays(k) { const d = new Date(); d.setDate(d.getDate() + k); return fmt(d); }
@@ -84,6 +85,7 @@ function variants(m) {
   out.add(m.normalize('NFKC').replace(/[～〜~\s]/g, ''));
   out.delete(''); return out;
 }
+const spellOk = (input, w) => { const n = t => String(t).normalize('NFKC').toLowerCase().replace(/[～〜~]/g, '').replace(/\s+/g, ' ').trim(); return n(input) !== '' && n(input) === n(w); };
 const correct = (input, m) => { const x = String(input).normalize('NFKC').replace(/[～〜~\s]/g, ''); return x !== '' && variants(m).has(x); };
 
 // =====================================================================
@@ -97,6 +99,27 @@ function delProg(n) { delete S.prog[n]; save(); }
 function addWeak(w) { w = lc(w); if (!w || S.weak.includes(w)) return false; S.weak.push(w); save(); return true; }
 function delWeak(w) { w = lc(w); const i = S.weak.indexOf(w); if (i < 0) return; S.weak.splice(i, 1); save(); }
 const dueList = () => { const t = today(); return Object.entries(S.prog).filter(([n, p]) => !p.done && p.due && p.due <= t && BYN[n]).map(([n]) => +n); };
+// 4色の覚え具合：0 まだ（赤）・1 うっすら（黄）・2 ほぼ（緑）・3 覚えた（青）
+const LV = [{ k: 'lv0', t: 'まだ' }, { k: 'lv1', t: 'うっすら' }, { k: 'lv2', t: 'ほぼ' }, { k: 'lv3', t: '覚えた' }];
+function level(e) {
+  if (learned(e)) return 3;
+  const p = S.prog[e.n]; if (!p) return 0;
+  const b = p.box || 0;
+  if (b === 0 && isWeak(e.w)) return 0;
+  return b >= 2 ? 2 : 1;
+}
+const lvChip = e => { const l = LV[level(e)]; return `<span class="lv ${l.k}"><i></i>${l.t}</span>`; };
+const lvDot = e => `<i class="dot ${LV[level(e)].k}" title="${LV[level(e)].t}"></i>`;
+function missAdd(e, k = 1) { if (!S.miss) S.miss = {}; const v = (S.miss[e.n] || 0) + k; if (v > 0) S.miss[e.n] = v; else delete S.miss[e.n]; save(); }
+const missOf = e => (S.miss && S.miss[e.n]) || 0;
+// テストの日に合わせる：次の復習がテストの日以降になるときは、テストの前日に入れる
+function fitDue(d, from) {
+  const P = S.plan; from = from || today();
+  if (!S.set.fit || !P.test || d < P.test) return d;
+  const eve = addTo(P.test, -1);
+  return addTo(from, 1) <= eve ? eve : d;
+}
+const nextDue = (st, b) => fitDue(later(addTo(st, CYC[b]), plus(1)));
 function logAdd(it) {
   const t = today(), d = (S.log[t] = S.log[t] || []), last = d[d.length - 1];
   if (it.t === 'new' && last && last.t === 'new' && last.b + 1 >= it.a && last.a <= it.a) { last.b = Math.max(last.b, it.b); last.c += it.c; }
@@ -130,11 +153,11 @@ function makePlan() {
   const learnDays = days - P.final;
   const per = P.daily > 0 ? P.daily : (learnDays > 0 ? Math.ceil((unl.length + learnedToday) / learnDays) : 0);
   const rev = {}; const addRev = d => { if (d < P.test) rev[d] = (rev[d] || 0) + 1; };
-  for (const p of Object.values(S.prog)) { if (p.done) continue; const st = p.start || t; for (let k = p.box || 0; k < CYC.length; k++) { let d = k === (p.box || 0) ? (p.due || addTo(st, CYC[k])) : addTo(st, CYC[k]); if (d < t) d = t; addRev(d); } }
+  for (const p of Object.values(S.prog)) { if (p.done) continue; const st = p.start || t, ds = new Set(); for (let k = p.box || 0; k < CYC.length; k++) { let d = k === (p.box || 0) ? (p.due || addTo(st, CYC[k])) : addTo(st, CYC[k]); if (d < t) d = t; ds.add(fitDue(d, t)); } ds.forEach(addRev); }
   let idx = 0; const chunk = P.final ? Math.ceil((P.to - P.from + 1) / P.final) : 0, rows = [];
   for (let i = 0; i < days; i++) {
     const d = addTo(t, i); let nw = [];
-    if (i < learnDays) { const k = i === 0 ? Math.max(0, per - learnedToday) : per; nw = unl.slice(idx, idx + k); idx += nw.length; for (const n of nw) for (const c of CYC) addRev(addTo(d, c)); }
+    if (i < learnDays) { const k = i === 0 ? Math.max(0, per - learnedToday) : per; nw = unl.slice(idx, idx + k); idx += nw.length; for (const n of nw) { const ds = new Set(); for (const c of CYC) ds.add(fitDue(addTo(d, c), d)); ds.forEach(addRev); } }
     const fi = i - learnDays; const fin = fi >= 0 && P.final ? [P.from + fi * chunk, Math.min(P.to, P.from + (fi + 1) * chunk - 1)] : null;
     rows.push({ d, nw, rev: 0, fin });
   }
@@ -346,7 +369,7 @@ function renderHome() {
   const el = $('s-home');
   if (!WORDS.length) { el.innerHTML = `<h1>${esc(APP)}</h1>${emptyWords()}`; return; }
   const PL = makePlan(), r0 = PL.rows[0], r1 = PL.rows[1], due = dueList().length;
-  const all = WORDS.length, done = WORDS.filter(learned).length, ing = Object.values(S.prog).filter(p => !p.done).length, rest = Math.max(0, all - done - ing);
+  const all = WORDS.length, lvc = [0, 0, 0, 0]; for (const e of WORDS) lvc[level(e)]++;
   const rc = recent(['new', 'rev', 'test', 'reg'], 2);
   const todayNew = r0 ? r0.nw : [], fin = r0 && r0.fin;
   el.innerHTML = `
@@ -355,10 +378,11 @@ function renderHome() {
   <div class="hero">
     <div class="date">今日 ${dlabel(today())}${S.plan.test && PL.days > 0 ? `　テストまであと${PL.days}日` : ''}</div>
     <div class="count">
-      <div><b>${due}</b><span>復習</span></div>
-      <div><b>${todayNew.length}</b><span>新しく覚える</span></div>
+      <div class="${due ? 'todo' : ''}"><b>${due}</b><span>復習</span></div>
+      <div class="${todayNew.length ? 'todo' : ''}"><b>${todayNew.length}</b><span>新しく覚える</span></div>
       <div><b>${streak()}</b><span>連続日数</span></div>
     </div>
+    ${due || todayNew.length || fin ? `<div class="range">${ic('clock')}目安 約${Math.max(1, Math.round(due * 0.25 + todayNew.length * 0.6 + (fin ? (fin[1] - fin[0] + 1) * 0.25 : 0)))}分</div>` : ''}
     ${todayNew.length ? `<div class="range">新しく覚える：${rng(todayNew)}</div>` : ''}
     ${fin ? `<div class="range">総復習：No.${fin[0]}〜${fin[1]}（テスト形式）</div>` : ''}
     ${PL.err ? `<p class="warn small" style="margin:0 0 12px">${esc(PL.err)}</p>` : ''}
@@ -369,8 +393,8 @@ function renderHome() {
   </div>
   <div class="group"><h2>ぜんたいの進み具合</h2>
     <div class="card pad">
-      <div class="meter"><i style="width:${done / all * 100}%;background:var(--green)"></i><i style="width:${ing / all * 100}%;background:var(--blue)"></i></div>
-      <div class="legend"><span><i style="background:var(--green)"></i>覚えた ${done}</span><span><i style="background:var(--blue)"></i>覚え中 ${ing}</span><span><i style="background:var(--fill)"></i>まだ ${rest}</span><span>苦手 ${S.weak.length}</span></div>
+      <div class="meter">${[3, 2, 1, 0].map(i => `<i class="${LV[i].k}" style="width:${lvc[i] / all * 100}%"></i>`).join('')}</div>
+      <div class="legend">${[3, 2, 1, 0].map(i => `<span><i class="${LV[i].k}"></i>${LV[i].t} ${lvc[i]}</span>`).join('')}<span>苦手 ${S.weak.length}</span></div>
     </div>
   </div>
   <div class="group"><h2>直近にやったこと</h2>
@@ -410,6 +434,7 @@ function renderLearn() {
         <label class="field">はじめ<input id="l-a" type="number" inputmode="numeric" value="${a}"></label>
         <label class="field">おわり<input id="l-b" type="number" inputmode="numeric" value="${b}"></label>
         <label class="field">1セット<select id="l-size">${[5, 10, 20].map(v => `<option value="${v}" ${S.set.size == v ? 'selected' : ''}>${v}語</option>`).join('')}</select></label>
+        <label class="field">見る順<select id="l-ord"><option value="s" ${S.set.lorder !== 'r' ? 'selected' : ''}>番号順</option><option value="r" ${S.set.lorder === 'r' ? 'selected' : ''}>バラバラ</option></select></label>
       </div>
       <div class="row" style="padding:12px 0 0;min-height:0"><label for="l-inc">覚え始めた単語も出す</label><input type="checkbox" class="switch" id="l-inc" ${S.set.inc ? 'checked' : ''}></div>
       <button class="btn pri wide" id="l-go" style="margin-top:14px">${ic('play')}スタート</button>
@@ -417,18 +442,19 @@ function renderLearn() {
   } else if (learnSeg === 'rev') {
     const due = dueList().length, ing = Object.values(S.prog).filter(p => !p.done).length;
     body = `<div class="group"><h2>今日の復習</h2><div class="card pad">
-      <p class="sub" style="margin:0 0 12px">覚えた日を0日目として、1・3・7・14・28日目に出ます。5回とも正解で「覚えた」。間違えたらその日からやり直しで、苦手単語帳に入ります。</p>
+      <p class="sub" style="margin:0 0 12px">覚えた日を0日目として、1・3・7・14・28日目に出ます。5回とも正解で「覚えた」。間違えたらその日からやり直しで、苦手単語帳に入ります。${S.set.fit && S.plan.test ? `次の復習がテストの日（${dlabel(S.plan.test)}）より後になる単語は、テストの前日に入れます。` : ''}</p>
       <div class="kpis" style="margin-bottom:14px"><div class="kpi" style="background:var(--card2)"><b>${due}</b><span>今日の復習</span></div><div class="kpi" style="background:var(--card2)"><b>${ing}</b><span>覚え中</span></div><div class="kpi" style="background:var(--card2)"><b>${WORDS.filter(learned).length}</b><span>覚えた</span></div></div>
       <button class="btn pri wide" id="r-go" ${due ? '' : 'disabled'}>${ic('play')}${due ? '復習スタート' : '今日の復習はありません'}</button>
     </div></div>`;
   } else if (learnSeg === 'test') {
     const [a, b] = S.rng.test, rc = recent(['test'], 2);
     body = `<div class="group"><h2>範囲テスト</h2><div class="card pad">
-      <p class="sub" style="margin:0 0 12px">番号の範囲を決めて、意味を打ち込むテスト。結果は記録に残ります。</p>
+      <p class="sub" style="margin:0 0 12px">番号の範囲を決めて、答えを打ち込むテスト。「意味 → 英語」ではつづりを打ちます。結果は記録に残ります。</p>
       <div class="flex" style="align-items:flex-end">
         <label class="field">はじめ<input id="t-a" type="number" inputmode="numeric" value="${a}"></label>
         <label class="field">おわり<input id="t-b" type="number" inputmode="numeric" value="${b}"></label>
-        <label class="field">順番<select id="t-o"><option value="r" ${S.set.order === 'r' ? 'selected' : ''}>ランダム</option><option value="s" ${S.set.order === 's' ? 'selected' : ''}>番号順</option></select></label>
+        <label class="field">順番<select id="t-o"><option value="r" ${S.set.order === 'r' ? 'selected' : ''}>バラバラ</option><option value="s" ${S.set.order === 's' ? 'selected' : ''}>番号順</option></select></label>
+        <label class="field">出し方<select id="t-d"><option value="ej" ${S.set.dir !== 'je' ? 'selected' : ''}>英語 → 意味</option><option value="je" ${S.set.dir === 'je' ? 'selected' : ''}>意味 → 英語</option></select></label>
       </div>
       <button class="btn pri wide" id="t-go" style="margin-top:14px">${ic('play')}スタート</button>
     </div>${rc.length ? `<div class="foot">直近：${rc.map(i => `${dlabel(i.d)} ${esc(logLine(i))}`).join('　／　')}</div>` : ''}</div>`;
@@ -457,11 +483,11 @@ function renderLearn() {
   el.innerHTML = `<h1>学習</h1><div class="seg" role="group" aria-label="学習の種類">${seg('new', '覚える')}${seg('rev', '復習')}${seg('test', 'テスト')}${seg('reg', '記録する')}</div>${body}`;
   for (const b of el.querySelectorAll('[data-seg]')) b.onclick = () => { learnSeg = b.dataset.seg; renderLearn(); window.lucideFill && window.lucideFill(); };
   if (learnSeg === 'new') {
-    $('l-go').onclick = () => { const [a, b] = readRange('l-a', 'l-b'); S.rng.learn = [a, b]; S.set.size = +$('l-size').value; S.set.inc = $('l-inc').checked; save(); startNew(a, b, S.set.inc); };
+    $('l-go').onclick = () => { const [a, b] = readRange('l-a', 'l-b'); S.rng.learn = [a, b]; S.set.size = +$('l-size').value; S.set.lorder = $('l-ord').value; S.set.inc = $('l-inc').checked; save(); startNew(a, b, S.set.inc); };
   } else if (learnSeg === 'rev') {
     $('r-go').onclick = () => startReview(null);
   } else if (learnSeg === 'test') {
-    $('t-go').onclick = () => { const [a, b] = readRange('t-a', 't-b'); S.rng.test = [a, b]; S.set.order = $('t-o').value; save(); startTestRange(a, b, S.set.order); };
+    $('t-go').onclick = () => { const [a, b] = readRange('t-a', 't-b'); S.rng.test = [a, b]; S.set.order = $('t-o').value; S.set.dir = $('t-d').value; save(); startTestRange(a, b, S.set.order); };
   } else {
     const INFO = { new: '今日はじめて覚えた単語として、明日（1日目）から復習に入れます。', perfect: '3日目の復習から始めます（1日目は飛ばす）。', weak: '苦手単語帳の単語は明日から、それ以外は3日目から復習します。', more: '全部、明日（1日目）から復習します。', zero: '覚えた記録を消して苦手単語帳に入れ、プランの「新しく覚える」にもう一度入れます。' };
     const info = () => { $('g-info').textContent = '→ ' + INFO[$('g-r').value]; }; $('g-r').onchange = info; info();
@@ -496,19 +522,23 @@ let weakQ = '';
 function renderWeak() {
   const el = $('s-weak');
   const q = lc(weakQ);
-  const rows = S.weak.map(w => ({ w, e: BYW[w] })).filter(r => !q || r.w.includes(q) || (r.e && r.e.m.includes(weakQ.trim()))).sort((a, b) => (a.e ? a.e.n : 1e9) - (b.e ? b.e.n : 1e9));
+  const byMiss = S.set.wsort === 'm';
+  const rows = S.weak.map(w => ({ w, e: BYW[w] })).filter(r => !q || r.w.includes(q) || (r.e && r.e.m.includes(weakQ.trim()))).sort((a, b) => (byMiss && a.e && b.e ? missOf(b.e) - missOf(a.e) : 0) || (a.e ? a.e.n : 1e9) - (b.e ? b.e.n : 1e9));
   el.innerHTML = `<h1>苦手</h1><p class="lead">${S.weak.length}語　テストや復習で間違えると自動で入ります</p>
     <div class="flex" style="margin-bottom:14px"><button class="btn pri" id="w-test" ${S.weak.some(w => BYW[w]) ? '' : 'disabled'}>${ic('play')}苦手だけテスト</button><button class="btn" id="w-learn" ${S.weak.some(w => BYW[w]) ? '' : 'disabled'}>${ic('eye')}見て覚え直す</button></div>
+    <div class="flex" style="margin:-4px 0 14px"><label class="field">テストの出し方<select id="w-dir"><option value="ej" ${S.set.dir !== 'je' ? 'selected' : ''}>英語 → 意味</option><option value="je" ${S.set.dir === 'je' ? 'selected' : ''}>意味 → 英語</option></select></label><label class="field">並べ方<select id="w-sort"><option value="n" ${!byMiss ? 'selected' : ''}>番号順</option><option value="m" ${byMiss ? 'selected' : ''}>間違えた回数が多い順</option></select></label></div>
     <div class="group"><div class="card">
       <div class="row">${ic('search')}<input id="w-q" type="search" placeholder="さがす（英語・日本語）" value="${esc(weakQ)}" style="flex:1;border:0;background:transparent;padding-left:0" aria-label="苦手単語をさがす"></div>
       <div class="row">${ic('plus')}<input id="w-add" placeholder="英単語を追加" style="flex:1;border:0;background:transparent;padding-left:0" autocapitalize="off" aria-label="苦手単語を追加"><button class="btn sm" id="w-addb">追加</button></div>
     </div></div>
-    <div class="group"><div class="card wlist">${rows.length ? rows.map(r => `<div class="row"><span class="no">${r.e ? r.e.n : '-'}</span><div class="grow"><div class="w">${esc(r.e ? r.e.w : r.w)}</div><div class="m">${r.e ? esc(r.e.m) : '<span class="warn">リストにない単語</span>'}</div></div><button class="icon-btn plain" data-say="${esc(r.e ? r.e.w : r.w)}" aria-label="発音を聞く">${ic('volume-2')}</button><button class="icon-btn plain" data-del="${esc(r.w)}" aria-label="苦手から外す" style="color:var(--sub)">${ic('trash-2')}</button></div>`).join('') : '<div class="row sub">' + (q ? '見つかりません' : 'まだありません') + '</div>'}</div></div>`;
+    <div class="group"><div class="card wlist">${rows.length ? rows.map(r => `<div class="row"><span class="no">${r.e ? r.e.n : '-'}</span>${r.e ? lvDot(r.e) : ''}<div class="grow"><div class="w">${esc(r.e ? r.e.w : r.w)}${r.e && missOf(r.e) ? `<span class="miss">×${missOf(r.e)}</span>` : ''}</div><div class="m">${r.e ? esc(r.e.m) : '<span class="warn">リストにない単語</span>'}</div></div><button class="icon-btn plain" data-say="${esc(r.e ? r.e.w : r.w)}" aria-label="発音を聞く">${ic('volume-2')}</button><button class="icon-btn plain" data-del="${esc(r.w)}" aria-label="苦手から外す" style="color:var(--sub)">${ic('trash-2')}</button></div>`).join('') : '<div class="row sub">' + (q ? '見つかりません' : 'まだありません') + '</div>'}</div></div>`;
   const add = () => { const v = $('w-add').value.trim(); if (!v) return; toast(addWeak(v) ? `「${v}」を追加しました` : `「${v}」はもう入っています`); renderWeak(); window.lucideFill && window.lucideFill(); };
   $('w-addb').onclick = add; $('w-add').onkeydown = e => { if (e.key === 'Enter') add(); };
   $('w-q').oninput = () => { weakQ = $('w-q').value; const pos = $('w-q').selectionStart; renderWeak(); window.lucideFill && window.lucideFill(); const i = $('w-q'); i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) {} };
   el.querySelectorAll('[data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
   el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { delWeak(b.dataset.del); toast('苦手から外しました'); renderWeak(); window.lucideFill && window.lucideFill(); });
+  $('w-dir').onchange = () => { S.set.dir = $('w-dir').value; save(); };
+  $('w-sort').onchange = () => { S.set.wsort = $('w-sort').value; save(); renderWeak(); window.lucideFill && window.lucideFill(); };
   $('w-test').onclick = () => startTest(shuffle(S.weak.map(w => BYW[w]).filter(Boolean)), '苦手テスト');
   $('w-learn').onclick = () => startSee(S.weak.map(w => BYW[w]).filter(Boolean).sort((a, b) => a.n - b.n));
 }
@@ -554,6 +584,8 @@ function renderSettings() {
       <div class="row"><label for="p-d">1日の新しい単語</label><input id="p-d" type="number" inputmode="numeric" placeholder="自動" value="${P.daily || ''}"></div>
       <div class="row"><label for="p-f">最後の総復習</label><select id="p-f">${[0, 2, 3, 5, 7].map(v => `<option value="${v}" ${P.final == v ? 'selected' : ''}>${v ? v + '日' : 'なし'}</option>`).join('')}</select></div>
       <div class="row"><label for="p-kx">苦手単語以外は全部覚えた</label><input type="checkbox" class="switch" id="p-kx" ${S.knownEx ? 'checked' : ''}></div>
+      <div class="row"><label for="p-fit">最後の復習をテストの前日に入れる</label><input type="checkbox" class="switch" id="p-fit" ${S.set.fit ? 'checked' : ''}></div>
+      <div class="row"><label for="p-re">間違えた単語を最後にもう一度出す</label><input type="checkbox" class="switch" id="p-re" ${S.set.retry ? 'checked' : ''}></div>
     </div><div class="foot">${PL ? (PL.err ? `<span class="warn">${esc(PL.err)}</span>` : `まだ覚えていない ${PL.left}語 → 1日 ${PL.per}語ずつ${PL.lastNew ? `、${dlabel(PL.lastNew.d)}に新しい単語が終わります` : ''}。`) : ''}「1日の新しい単語」を空欄にすると、テストの日に合わせて自動で割り振ります。</div></div>
     ${PL && PL.rows.length ? `<div class="group"><h2>テストまでの予定</h2><div class="card">${PL.rows.map((r, i) => `<div class="row"><span style="width:6.6em;flex:none;font-weight:${i < 2 ? 900 : 600};color:${i === 0 ? 'var(--blue)' : 'inherit'}">${dlabel(r.d)}</span><span class="grow sub small">${r.nw.length ? `新しく ${r.nw.length}語 ${rng(r.nw)}` : r.fin ? `総復習 No.${r.fin[0]}〜${r.fin[1]}` : '新しい単語なし'}</span><span class="val">${r.nw.length + r.rev}語</span></div>`).join('')}</div><div class="foot">右の数は、その日の新しい単語と復習の合計です。</div></div>` : ''}
     <div class="group"><h2>単語リスト</h2><div class="card">
@@ -594,6 +626,8 @@ function renderSettings() {
   ['p-test', 'p-a', 'p-b', 'p-d', 'p-f'].forEach(id => $(id).onchange = P2);
   $('p-kx').onchange = () => { S.knownEx = $('p-kx').checked; save(); toast(S.knownEx ? '苦手単語だけを新しく覚えるプランにしました' : '元に戻しました'); render(); };
   $('v-auto').onchange = () => { S.set.auto = $('v-auto').checked; save(); };
+  $('p-fit').onchange = () => { S.set.fit = $('p-fit').checked; save(); };
+  $('p-re').onchange = () => { S.set.retry = $('p-re').checked; save(); };
   $('v-sel').onchange = () => { S.set.voice = $('v-sel').value; save(); say('produce'); };
   $('v-rate').onchange = () => { S.set.rate = +$('v-rate').value; save(); say('produce'); };
   $('v-test').onclick = () => say('produce');
@@ -652,7 +686,8 @@ function nextSet() {
   const R = Z.R, set = WORDS.filter(e => e.n >= R.a && e.n <= R.b && (R.inc ? !R.seen.has(e.n) : !known(e))).slice(0, R.size);
   if (!set.length) return false;
   for (const e of set) R.seen.add(e.n);
-  R.no++; Object.assign(Z, { phase: 'see', set, i: 0, queue: shuffle(set.slice()), total: set.length, wrong: [], done: false });
+  if (S.set.lorder === 'r') shuffle(set);
+  R.no++; Object.assign(Z, { dir: 'ej', phase: 'see', set, i: 0, queue: shuffle(set.slice()), total: set.length, wrong: [], done: false, tried: new Set(), ans: 0 });
   preload(set); preload(WORDS.filter(e => e.n > set[set.length - 1].n && e.n <= R.b).slice(0, R.size));
   draw(); return true;
 }
@@ -662,14 +697,14 @@ function startSee(items) { if (!items.length) return; Z = { kind: 'see', phase: 
 function startReview(after) {
   const items = shuffle(dueList().map(n => BYN[n]));
   if (!items.length) { if (after) after(); return; }
-  Z = { kind: 'rev', phase: 'ask', set: items, queue: items.slice(), total: items.length, wrong: [], results: [], done: false, after };
+  Z = { kind: 'rev', dir: 'ej', phase: 'ask', set: items, queue: items.slice(), total: items.length, wrong: [], results: [], done: false, after, tried: new Set(), ans: 0 };
   preload(items.slice(0, 20)); openSession(); draw();
 }
 // テスト
 function startTestRange(a, b, order) { let items = WORDS.filter(e => e.n >= a && e.n <= b); if (order === 'r') shuffle(items); startTest(items, `テスト No.${a}〜${b}`, [a, b]); }
 function startTest(items, label, ab) {
   if (!items.length) return toast('出題できる単語がありません');
-  Z = { kind: 'test', label, ab, phase: 'ask', set: items, queue: items.slice(), total: items.length, wrong: [], results: [], done: false };
+  Z = { kind: 'test', label, ab, dir: S.set.dir === 'je' ? 'je' : 'ej', phase: 'ask', set: items, queue: items.slice(), total: items.length, wrong: [], results: [], done: false, tried: new Set(), ans: 0 };
   preload(items.slice(0, 20)); openSession(); draw();
 }
 
@@ -680,7 +715,8 @@ function draw() {
   const R = Z.R;
   let title, pct;
   if (see) { title = `見る ${Z.i + 1} / ${Z.set.length}`; pct = (Z.i + 1) / Z.set.length; }
-  else { const left = Z.queue.length; title = `${Z.kind === 'rev' ? '復習' : Z.kind === 'test' ? 'テスト' : '思い出す'}　残り ${left}語`; pct = (Z.total - left) / Z.total; }
+  else { const left = Z.queue.length, again = Z.tried && Z.tried.has(e.n); title = `${Z.kind === 'rev' ? '復習' : Z.kind === 'test' ? 'テスト' : '思い出す'}　残り ${left}語${again ? '（もう一度）' : ''}`; pct = (Z.ans || 0) / ((Z.ans || 0) + left); }
+  const je = !see && Z.dir === 'je';
   const sub = R ? `No.${R.a}〜${R.b}　${R.done}/${R.all}語済み・${R.no}セット目` : (Z.label || '');
   const steps = Z.kind === 'new' ? `<div class="steps"><span class="${see ? 'on' : ''}">1 見る</span><span>›</span><span class="${see ? '' : 'on'}">2 答える</span></div>` : `<div class="steps"><span class="on">${Z.kind === 'rev' ? '復習' : Z.kind === 'test' ? 'テスト' : '見直し'}</span></div>`;
   sess.innerHTML = `
@@ -689,12 +725,12 @@ function draw() {
   <div class="stage">
     <div class="fcard" id="z-card">
       ${steps}
-      <div class="no">No.${e.n}</div>
-      <div class="word">${esc(e.w)}</div>
-      <button class="icon-btn" id="z-say" aria-label="発音を聞く">${ic('volume-2')}</button>
+      <div class="no">No.${e.n}　${lvChip(e)}</div>
+      ${je ? `<div class="word je" id="z-word">${esc(e.m)}</div>` : `<div class="word">${esc(e.w)}</div>`}
+      <button class="icon-btn ${je ? 'hide' : ''}" id="z-say" aria-label="発音を聞く">${ic('volume-2')}</button>
       ${see ? `<div class="mean">${esc(e.m)}</div>
         <div class="acts"><button class="btn" id="z-prev" ${Z.i === 0 ? 'disabled' : ''}>${ic('arrow-left')}前へ</button><button class="btn pri" id="z-next">${Z.i === Z.set.length - 1 ? (Z.kind === 'new' ? ic('square-pen') + '答えるへ' : ic('check') + 'おわる') : ic('arrow-right') + '次へ'}</button></div>`
-      : `<form id="z-form" autocomplete="off"><input id="z-in" placeholder="意味を入力" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="意味を入力"></form>
+      : `<form id="z-form" autocomplete="off"><input id="z-in" placeholder="${je ? '英単語を入力' : '意味を入力'}" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="${je ? '英単語を入力' : '意味を入力'}" ${je ? 'lang="en" inputmode="latin"' : ''}></form>
         <div class="res" id="z-res"></div><div class="ans" id="z-ans"></div>
         <div class="acts"><button class="btn pri" id="z-check">${ic('check')}答え合わせ</button>
           <button class="btn hide" id="z-fix">${ic('circle-check')}正解にする</button>
@@ -706,7 +742,7 @@ function draw() {
   </div>`;
   window.lucideFill && window.lucideFill();
   $('z-x').onclick = quit; $('z-say').onclick = () => say(e.w);
-  autoSay(e.w);
+  if (!je) autoSay(e.w);
   if (see) {
     showInfo(e);
     $('z-prev').onclick = prev; $('z-next').onclick = next;
@@ -760,36 +796,48 @@ function next() {
 function check() {
   if (!Z || Z.phase !== 'ask') return;
   if (Z.done) return next();
-  const e = Z.queue[0], v = $('z-in').value, ok = correct(v, e.m);
-  Z.done = true; Z.last = e; Z.undo = { prev: S.prog[e.n] ? { ...S.prog[e.n] } : null, wasWeak: isWeak(e.w), wasWrong: Z.wrong.includes(e) };
+  const e = Z.queue[0], v = $('z-in').value, je = Z.dir === 'je';
+  const ok = je ? spellOk(v, e.w) : correct(v, e.m);
+  const again = Z.tried.has(e.n); Z.tried.add(e.n); Z.ans = (Z.ans || 0) + 1;
+  Z.done = true; Z.last = e; Z.undo = { prev: S.prog[e.n] ? { ...S.prog[e.n] } : null, wasWeak: isWeak(e.w), wasWrong: Z.wrong.includes(e), again, ok };
   $('z-in').disabled = true;
   $('z-res').textContent = ok ? '正解' : '不正解'; $('z-res').className = 'res ' + (ok ? 'ok' : 'ng');
-  $('z-ans').textContent = '正解：' + e.m;
+  $('z-ans').textContent = '正解：' + (je ? e.w + '（' + e.m + '）' : e.m);
+  if (je) { $('z-say').classList.remove('hide'); say(e.w); }
   Z.queue.shift();
-  if (Z.kind === 'rev') {
+  if (!ok && !again) missAdd(e);
+  if (!ok && Z.kind !== 'new' && S.set.retry) { Z.queue.push(e); Z.retried = true; }
+  if (again) {   // もう一度のときは、記録や予定は変えない
+    if (!ok && Z.kind === 'new') Z.queue.push(e);
+    if (!ok) $('z-ans').textContent += '（最後にもう一度出ます）';
+  } else if (Z.kind === 'rev') {
     const p = S.prog[e.n] || { box: 0, start: today() }, st = p.start || today();
-    if (ok) { const b = (p.box || 0) + 1; setProg(e.n, b >= CYC.length ? { ...p, start: st, box: b, due: '', done: true } : { ...p, start: st, box: b, due: later(addTo(st, CYC[b]), plus(1)), done: false }); }
-    else { setProg(e.n, { start: today(), box: 0, due: plus(1), done: false }); addWeak(e.w); Z.wrong.push(e); $('z-ans').textContent += '（苦手に入れました。明日また出ます）'; }
+    if (ok) { const b = (p.box || 0) + 1; setProg(e.n, b >= CYC.length ? { ...p, start: st, box: b, due: '', done: true } : { ...p, start: st, box: b, due: nextDue(st, b), done: false }); }
+    else { setProg(e.n, { start: today(), box: 0, due: plus(1), done: false }); addWeak(e.w); Z.wrong.push(e); $('z-ans').textContent += S.set.retry ? '（苦手に入れました。最後にもう一度と、明日また出ます）' : '（苦手に入れました。明日また出ます）'; }
   } else if (Z.kind === 'new') {
     if (!ok) { Z.queue.push(e); if (!Z.wrong.includes(e)) Z.wrong.push(e); }
   } else {
-    if (!ok) Z.wrong.push(e);
+    if (!ok) { Z.wrong.push(e); if (S.set.retry) $('z-ans').textContent += '（最後にもう一度出ます）'; }
   }
-  Z.results.push({ e, v, ok });
+  if (!again) Z.results.push({ e, v, ok });
   $('z-check').classList.add('hide'); $('z-next').classList.remove('hide');
   $('z-fix').classList.toggle('hide', ok);
-  if (!ok && Z.kind !== 'rev') { const inb = isWeak(e.w); $('z-add').classList.remove('hide'); $('z-add').disabled = inb; $('z-add').innerHTML = inb ? ic('bookmark-check') + '苦手に入っています' : ic('bookmark-plus') + '苦手に入れる'; }
+  if (!ok && Z.kind !== 'rev' && !again) { const inb = isWeak(e.w); $('z-add').classList.remove('hide'); $('z-add').disabled = inb; $('z-add').innerHTML = inb ? ic('bookmark-check') + '苦手に入っています' : ic('bookmark-plus') + '苦手に入れる'; }
   window.lucideFill && window.lucideFill();
   showInfo(e);
   $('z-next').focus({ preventScroll: true });
 }
 function fix() {   // 漢字の変換ミスなど、自分で正解と判断したとき
   const e = Z.last, u = Z.undo || {};
+  if (Z.kind !== 'new' && S.set.retry) { const i = Z.queue.lastIndexOf(e); if (i >= 0) Z.queue.splice(i, 1); }
+  if (u.again && Z.kind === 'new') { const i = Z.queue.lastIndexOf(e); if (i >= 0) Z.queue.splice(i, 1); }
+  if (u.again) { $('z-res').textContent = '正解（自分で判定）'; $('z-res').className = 'res ok'; $('z-ans').textContent = '正解：' + (Z.dir === 'je' ? e.w : e.m); $('z-fix').classList.add('hide'); $('z-next').focus(); return; }
+  missAdd(e, -1);
   if (Z.kind === 'rev') {
     const p = u.prev || { box: 0, start: today() }, st = p.start || today(), b = (p.box || 0) + 1;
-    setProg(e.n, b >= CYC.length ? { ...p, start: st, box: b, due: '', done: true } : { ...p, start: st, box: b, due: later(addTo(st, CYC[b]), plus(1)), done: false });
+    setProg(e.n, b >= CYC.length ? { ...p, start: st, box: b, due: '', done: true } : { ...p, start: st, box: b, due: nextDue(st, b), done: false });
     if (!u.wasWeak) delWeak(e.w);
-    Z.wrong = Z.wrong.filter(x => x !== e); $('z-ans').textContent = '正解：' + e.m;
+    Z.wrong = Z.wrong.filter(x => x !== e); $('z-ans').textContent = '正解：' + (Z.dir === 'je' ? e.w : e.m);
   } else if (Z.kind === 'new') {
     const i = Z.queue.lastIndexOf(e); if (i >= 0) Z.queue.splice(i, 1);
     if (!u.wasWrong) Z.wrong = Z.wrong.filter(x => x !== e);
@@ -815,7 +863,7 @@ function drawEnd() {
     <div class="sub">${k === 'new' ? '新しく覚える' : k === 'rev' ? '復習' : esc(Z.label || 'テスト')}</div>
     <div class="big" style="margin:8px 0">${big}</div>
     <p style="font-weight:700">${msg}</p>
-    ${wrong.length ? `<table><tbody>${wrong.map((e, i) => `<tr><td style="width:3em" class="sub">${e.n}</td><td><b>${esc(e.w)}</b><div class="sub small">${esc(e.m)}</div><div class="warn small">${esc((Z.results.find(r => r.e === e) || {}).v || '（空欄）')}</div></td><td style="width:1%;white-space:nowrap">${isWeak(e.w) ? '<span class="sub small">苦手に入っています</span>' : `<button class="btn sm bad" data-w="${i}">${ic('bookmark-plus')}入れる</button>`}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${wrong.length ? `<table><tbody>${wrong.map((e, i) => `<tr><td style="width:3em" class="sub">${e.n}</td><td><b>${esc(e.w)}</b>${missOf(e) > 1 ? `<span class="miss">×${missOf(e)}</span>` : ''}<div class="sub small">${esc(e.m)}</div><div class="warn small">${esc((Z.results.find(r => r.e === e) || {}).v || '（空欄）')}</div></td><td style="width:1%;white-space:nowrap">${isWeak(e.w) ? '<span class="sub small">苦手に入っています</span>' : `<button class="btn sm bad" data-w="${i}">${ic('bookmark-plus')}入れる</button>`}</td></tr>`).join('')}</tbody></table>` : ''}
     <div class="flex" style="justify-content:center;margin-top:18px">
       ${wrong.length && wrong.some(e => !isWeak(e.w)) ? `<button class="btn bad" id="e-all">${ic('bookmark-plus')}全部苦手に入れる</button>` : ''}
       ${Z.after ? `<button class="btn pri" id="e-after">${ic('arrow-right')}今日の新しい単語へ</button>` : ''}
