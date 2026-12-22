@@ -50,7 +50,7 @@ const DEF = () => ({
   knownEx: false,
   miss: {},             // { 番号: 間違えた回数 }
   set: { auto: true, voice: 'rec', rate: 0.9, size: 10, order: 'r', inc: false, dir: 'ej', retry: true, fit: true, lorder: 's', wsort: 'n' },
-  rng: { learn: [MINN, Math.min(MAXN, MINN + 99)], test: [MINN, Math.min(MAXN, MINN + 99)] },
+  rng: { learn: [MINN, Math.min(MAXN, MINN + 99)], test: [MINN, Math.min(MAXN, MINN + 99)], weak: [MINN, MAXN] },
 });
 function plusDays(k) { const d = new Date(); d.setDate(d.getDate() + k); return fmt(d); }
 let S = load();
@@ -522,11 +522,20 @@ let weakQ = '';
 function renderWeak() {
   const el = $('s-weak');
   const q = lc(weakQ);
-  const byMiss = S.set.wsort === 'm';
+  const byMiss = S.set.wsort === 'm', [wa, wb] = S.rng.weak || [MINN, MAXN];
   const rows = S.weak.map(w => ({ w, e: BYW[w] })).filter(r => !q || r.w.includes(q) || (r.e && r.e.m.includes(weakQ.trim()))).sort((a, b) => (byMiss && a.e && b.e ? missOf(b.e) - missOf(a.e) : 0) || (a.e ? a.e.n : 1e9) - (b.e ? b.e.n : 1e9));
   el.innerHTML = `<h1>苦手</h1><p class="lead">${S.weak.length}語　テストや復習で間違えると自動で入ります</p>
-    <div class="flex" style="margin-bottom:14px"><button class="btn pri" id="w-test" ${S.weak.some(w => BYW[w]) ? '' : 'disabled'}>${ic('play')}苦手だけテスト</button><button class="btn" id="w-learn" ${S.weak.some(w => BYW[w]) ? '' : 'disabled'}>${ic('eye')}見て覚え直す</button></div>
-    <div class="flex" style="margin:-4px 0 14px"><label class="field">テストの出し方<select id="w-dir"><option value="ej" ${S.set.dir !== 'je' ? 'selected' : ''}>英語 → 意味</option><option value="je" ${S.set.dir === 'je' ? 'selected' : ''}>意味 → 英語</option></select></label><label class="field">並べ方<select id="w-sort"><option value="n" ${!byMiss ? 'selected' : ''}>番号順</option><option value="m" ${byMiss ? 'selected' : ''}>間違えた回数が多い順</option></select></label></div>
+    <div class="group"><h2>範囲の中の苦手だけ復習</h2><div class="card pad">
+      <div class="flex" style="align-items:flex-end">
+        <label class="field">はじめ<input id="w-a" type="number" inputmode="numeric" value="${wa}"></label>
+        <label class="field">おわり<input id="w-b" type="number" inputmode="numeric" value="${wb}"></label>
+        <button class="btn sm" id="w-all" type="button">全部</button>
+      </div>
+      <div class="flex" style="margin-top:12px"><label class="field">出し方<select id="w-dir"><option value="ej" ${S.set.dir !== 'je' ? 'selected' : ''}>英語 → 意味</option><option value="je" ${S.set.dir === 'je' ? 'selected' : ''}>意味 → 英語</option></select></label></div>
+      <p class="sub small" id="w-cnt" style="margin:10px 0 12px"></p>
+      <div class="flex"><button class="btn pri" id="w-test">${ic('play')}テスト</button><button class="btn" id="w-learn">${ic('eye')}見て覚え直す</button></div>
+    </div></div>
+    <div class="flex" style="margin:-4px 0 14px"><label class="field">並べ方<select id="w-sort"><option value="n" ${!byMiss ? 'selected' : ''}>番号順</option><option value="m" ${byMiss ? 'selected' : ''}>間違えた回数が多い順</option></select></label></div>
     <div class="group"><div class="card">
       <div class="row">${ic('search')}<input id="w-q" type="search" placeholder="さがす（英語・日本語）" value="${esc(weakQ)}" style="flex:1;border:0;background:transparent;padding-left:0" aria-label="苦手単語をさがす"></div>
       <div class="row">${ic('plus')}<input id="w-add" placeholder="英単語を追加" style="flex:1;border:0;background:transparent;padding-left:0" autocapitalize="off" aria-label="苦手単語を追加"><button class="btn sm" id="w-addb">追加</button></div>
@@ -539,8 +548,14 @@ function renderWeak() {
   el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { delWeak(b.dataset.del); toast('苦手から外しました'); renderWeak(); window.lucideFill && window.lucideFill(); });
   $('w-dir').onchange = () => { S.set.dir = $('w-dir').value; save(); };
   $('w-sort').onchange = () => { S.set.wsort = $('w-sort').value; save(); renderWeak(); window.lucideFill && window.lucideFill(); };
-  $('w-test').onclick = () => startTest(shuffle(S.weak.map(w => BYW[w]).filter(Boolean)), '苦手テスト');
-  $('w-learn').onclick = () => startSee(S.weak.map(w => BYW[w]).filter(Boolean).sort((a, b) => a.n - b.n));
+  const inRange = () => { const [a, b] = readRange('w-a', 'w-b'); return { a, b, items: S.weak.map(w => BYW[w]).filter(e => e && e.n >= a && e.n <= b).sort((x, y) => x.n - y.n) }; };
+  const upd = () => { const { a, b, items } = inRange(); $('w-cnt').textContent = `No.${a}〜${b} の苦手：${items.length}語`; $('w-test').disabled = $('w-learn').disabled = !items.length; };
+  $('w-a').oninput = $('w-b').oninput = upd; upd();
+  $('w-all').onclick = () => { $('w-a').value = MINN; $('w-b').value = MAXN; upd(); };
+  const keep = r => { S.rng.weak = [r.a, r.b]; save(); return r; };
+  const lab = r => r.a === MINN && r.b === MAXN ? '苦手テスト' : `苦手テスト No.${r.a}〜${r.b}`;
+  $('w-test').onclick = () => { const r = keep(inRange()); startTest(shuffle(r.items.slice()), lab(r)); };
+  $('w-learn').onclick = () => { const r = keep(inRange()); startSee(r.items); };
 }
 
 // =====================================================================
