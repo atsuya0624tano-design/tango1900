@@ -189,4 +189,7 @@ textarea{width:100%;font-size:14px;font-family:ui-monospace,Menlo,monospace}
 .info .part b{font-size:17px;font-weight:900}
 .info .part small{font-size:12px;font-weight:700;color:var(--sub)}
 .info .plus{font-weight:900;color:var(--sub)}
-.info .chain{font-size:14px;line-height:1.6}
+.info .flow{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:16px;font-weight:700;line-height:1.5}
+.info .flow li{display:flex;gap:8px}
+.info .flow .ar{color:var(--sub);flex:none}
+.info .flow .now{font-weight:900;color:var(--blue)}

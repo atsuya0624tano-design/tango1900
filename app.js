@@ -395,23 +395,44 @@ function etymInfo(word) {
   if (etymPending[w]) return etymPending[w];
   return (etymPending[w] = getEtym(w).then(et => { ONLINE[k] = { t: Date.now(), et }; onlineSave(); return et; }).finally(() => { delete etymPending[w]; }));
 }
+// 成り立ちの説明（origins.js）。派生語は、もとの単語の説明に接頭辞・接尾辞を足す
+const ORG = window.ORIGINS || {};
+const DSUF = [['ation', '〜すること'], ['tion', '〜すること'], ['ion', '〜すること'], ['ment', '〜すること・したもの'], ['ness', '〜であること'], ['ance', '〜すること'], ['ence', '〜すること'], ['ability', '〜できること'], ['able', '〜できる'], ['ity', '〜な性質'], ['ive', '〜な性質の'], ['ful', '〜に満ちた'], ['less', '〜がない'], ['ally', '〜に（副詞）'], ['ly', '〜に（副詞）'], ['al', '〜の・〜すること'], ['or', '〜する人・物'], ['er', '〜する人・物'], ['ant', '〜する・〜する人'], ['ing', '〜している'], ['ed', '〜された']];
+const DPRE = [['un', '〜でない'], ['in', '〜でない'], ['im', '〜でない'], ['ir', '〜でない'], ['dis', '〜でない・反対'], ['re', 'もう一度'], ['inter', '互いに'], ['over', '〜しすぎる'], ['mis', 'まちがって']];
+function originOf(word, depth = 0) {
+  const w = lc(word); if (ORG[w]) return { parts: ORG[w].parts, steps: ORG[w].steps, base: w, add: [] };
+  if (depth > 1 || /[^a-z]/.test(w)) return null;
+  for (const [x, m] of DSUF) {
+    if (!w.endsWith(x) || w.length - x.length < 4) continue;
+    const st = w.slice(0, -x.length), c = [st, st + 'e', st.replace(/i$/, 'y')]; if (/^(ion|ation|ive)$/.test(x)) c.push(st + 'ate');
+    for (const y of c) { const r = originOf(y, depth + 1); if (r) return { ...r, add: [...r.add, { a: '-' + x, m }] }; }
+  }
+  for (const [x, m] of DPRE) if (w.startsWith(x) && w.length - x.length >= 5) { const r = originOf(w.slice(x.length), depth + 1); if (r) return { ...r, add: [{ a: x + '-', m }, ...r.add] }; }
+  return null;
+}
 function etymHTML(e, et, state) {   // state: 'wait' 調べ中 / 'off' 取れなかった / 'ok'
-  const wk = et && et.parts && et.parts.length;
-  const parts = wk ? et.parts.map(p => ({ a: p.a, m: partMeaning(p.a) || p.g })) : guessParts(e.w);
-  const ch = et && et.chain && et.chain.length ? et.chain.slice().reverse() : [];
-  const chip = p => `<span class="part"><b>${esc(p.a)}</b>${p.m ? `<small>${esc(p.m)}</small>` : ''}</span>`;
-  let h = '<h3>語源・つくり</h3>';
-  if (parts && parts.length) h += `<div class="parts">${parts.map(chip).join('<span class="plus">＋</span>')}</div>`;
-  if (ch.length) h += `<p class="syn chain">${ch.map(c => `${esc(LANGJA[c.lang] || c.lang)} <b>${esc(c.w)}</b>${c.g ? `（${esc(c.g)}）` : ''}`).join(' → ')} → 英語</p>`;
-  if (!(parts && parts.length) && !ch.length) h += `<p class="sub" style="margin:0">${state === 'wait' ? '語源を調べています…' : state === 'off' ? '語源を取得できませんでした（ネットにつながっていないかもしれません）。' : 'この単語の語源は見つかりませんでした。'}</p>`;
-  else h += `<p class="sub small" style="margin:6px 0 0">${wk || ch.length ? '語源：<a href="https://en.wiktionary.org/wiki/' + encodeURIComponent(e.w) + '" target="_blank" rel="noopener">Wiktionary</a>（CC BY-SA）' : ''}${!wk && parts && parts.length ? (ch.length ? '　' : '') + 'つくりはつづりから分けた目安です' : ''}${wk ? '　日本語の意味はアプリの辞書から' : ''}</p>`;
-  return h;
+  const chips = l => `<div class="parts">${l.map(p => `<span class="part"><b>${esc(p.a)}</b>${p.m ? `<small>${esc(p.m)}</small>` : ''}</span>`).join('<span class="plus">＋</span>')}</div>`;
+  const flow = l => `<ol class="flow">${l.map((t, i) => `<li${i === l.length - 1 ? ' class="now"' : ''}>${i ? '<span class="ar" aria-hidden="true">→</span>' : ''}<span>${esc(t)}</span></li>`).join('')}</ol>`;
+  const H = '<h3>語源と成り立ち</h3>', o = originOf(e.w);
+  if (o && !o.add.length) return H + chips(o.parts) + flow(o.steps);
+  if (o) return H + chips(o.parts) + flow([...o.steps.slice(0, -1), `${o.base}：${o.steps[o.steps.length - 1]}`]) +
+    `<p class="syn" style="margin:12px 0 8px">これに ${o.add.map(x => `<b>${esc(x.a)}</b>（${esc(x.m)}）`).join(' と ')} が付いて</p>` + flow([`${e.w}：${e.m}`]);
+  // 説明を書いていない単語：部品の意味をつないで目安を出す
+  const wk = et && et.parts && et.parts.length ? et.parts.map(p => ({ a: p.a, m: partMeaning(p.a) || p.g })) : null;
+  const parts = wk && wk.every(p => p.m) ? wk : guessParts(e.w);
+  if (parts && parts.length > 1 && parts.every(p => p.m)) {
+    const core = parts.filter(p => !p.a.startsWith('-')).map(p => '「' + p.m.split('・')[0].split('／')[0] + '」').join('＋');
+    return H + chips(parts) + flow([core, e.m]) + '<p class="sub small" style="margin:8px 0 0">部品の意味から自動でつないだ目安です</p>';
+  }
+  const c = et && et.chain && et.chain[et.chain.length - 1];
+  if (c) return H + `<p class="syn">${esc(LANGJA[c.lang] || c.lang)}の <b>${esc(c.w)}</b>${c.g ? `（${esc(c.g)}）` : ''} から来た単語です。</p><p class="sub small" style="margin:0"><a href="https://en.wiktionary.org/wiki/${encodeURIComponent(e.w)}" target="_blank" rel="noopener">Wiktionary</a>（CC BY-SA）</p>`;
+  return H + `<p class="sub" style="margin:0">${state === 'wait' ? '語源を調べています…' : state === 'off' ? '語源を取得できませんでした（ネットにつながっていないかもしれません）。' : 'この単語は、部品に分けて説明できる語源が見つかりませんでした。'}</p>`;
 }
 function paintEtym(e) {
   const el = $('z-et'); if (!el) return;
   const k = '@' + lc(e.w), c = ONLINE[k];
   el.innerHTML = etymHTML(e, c && c.et, c ? 'ok' : 'wait');
-  if (!c) etymInfo(e.w).then(et => { const x = $('z-et'); if (x && x.dataset.w === e.w) x.innerHTML = etymHTML(e, et, 'ok'); }).catch(() => { const x = $('z-et'); if (x && x.dataset.w === e.w) x.innerHTML = etymHTML(e, null, 'off'); });
+  if (!c && !originOf(e.w)) etymInfo(e.w).then(et => { const x = $('z-et'); if (x && x.dataset.w === e.w) x.innerHTML = etymHTML(e, et, 'ok'); }).catch(() => { const x = $('z-et'); if (x && x.dataset.w === e.w) x.innerHTML = etymHTML(e, null, 'off'); });
 }
 function onlineInfo(word) {
   const w = lc(word);
