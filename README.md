@@ -61,3 +61,4 @@ window.WORDS = [
 - 音声：[Kokoro](https://github.com/hexgrad/kokoro) と [kokoro-js](https://www.npmjs.com/package/kokoro-js)（Apache-2.0）
 - 例文：[Tatoeba](https://tatoeba.org)（CC BY 2.0 FR）
 - 英語の意味：[Free Dictionary API](https://dictionaryapi.dev)（Wiktionary, CC BY-SA）
+- 語源：[Wiktionary](https://en.wiktionary.org)（CC BY-SA）。接頭辞・語根・接尾辞の日本語の意味は `etym.js`（このアプリの辞書）

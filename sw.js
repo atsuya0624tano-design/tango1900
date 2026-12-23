@@ -1,7 +1,7 @@
 // オフラインでも動くようにするための仕組み（Service Worker）
 // アプリを更新したら VERSION の数字を1つ上げてください。
-const VERSION = 'w1900-v5';
-const CORE = ['./', 'index.html', 'app.css', 'app.js', 'icons.js', 'words.js', 'examples.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'tts-worker.js'];
+const VERSION = 'w1900-v6';
+const CORE = ['./', 'index.html', 'app.css', 'app.js', 'icons.js', 'words.js', 'examples.js', 'etym.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'tts-worker.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION && k !== VERSION + '-lib' && !k.startsWith('transformers')).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {

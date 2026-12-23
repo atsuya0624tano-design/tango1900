@@ -306,6 +306,113 @@ async function getDict(w) {
   }
   return { pos, syn: [...syn] };
 }
+// ---------- 語源・つくり ----------
+const AFX = (() => {
+  const A = window.AFFIX || { pre: [], suf: [], root: [] };
+  const mk = l => l.flatMap(x => x.a.split('/').map(v => ({ v, m: x.m }))).sort((a, b) => b.v.length - a.v.length);
+  return { pre: mk(A.pre), suf: mk(A.suf), root: mk(A.root) };
+})();
+const deacc = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const WEAKSUF = ['er', 'or', 'en', 'y', 'ure', 'age', 'th', 'ee', 'ish', 'ary', 'ory', 'ery'];   // 短くてまちがえやすいので、つづりからは分けない
+const SAFESUF = ['ation', 'ition', 'tion', 'sion', 'ion', 'ment', 'ness', 'ity', 'able', 'ible', 'ful', 'less', 'ize', 'ise', 'ify', 'ous', 'ious', 'ive', 'ance', 'ence', 'ship', 'hood', 'ist', 'ism', 'ly'];
+function sufChain(t, depth = 0) {   // 後ろの部分を接尾辞だけに分けられるか
+  if (!t) return [];
+  if (depth > 2) return null;
+  for (const x of AFX.suf) if (!WEAKSUF.includes(x.v) && t.endsWith(x.v)) { const r = sufChain(t.slice(0, -x.v.length), depth + 1); if (r) return [...r, x]; }
+  return null;
+}
+// つづりから分けた目安（Wiktionary が使えないとき）
+function guessParts(word) {
+  if (/\s/.test(word.trim())) return null;
+  const w = deacc(word).replace(/[^a-z]/g, ''); if (w.length < 5) return null;
+  let best = null;
+  for (const r of AFX.root) {
+    if (r.v.length < 3) continue;
+    for (let i = w.indexOf(r.v); i >= 0; i = w.indexOf(r.v, i + 1)) {
+      const head = w.slice(0, i);
+      let pres = head ? [AFX.pre.find(p => p.v === head)].filter(Boolean) : [];
+      if (head && !pres.length) for (const p1 of AFX.pre) if (head.startsWith(p1.v)) { const p2 = AFX.pre.find(p => p.v === head.slice(p1.v.length)); if (p2) { pres = [p1, p2]; break; } }
+      if (head && !pres.length) continue;
+      const pre = pres[pres.length - 1] || null;
+      const tail = w.slice(i + r.v.length);
+      for (let k = 0; k <= 2 && k <= tail.length; k++) {
+        const suf = sufChain(tail.slice(k)); if (!suf) continue;
+        if (!pre && !suf.length && r.v.length < 4) continue;
+        if (r.v.length < 4 && !suf.length && !(pre && pre.v.length >= 3)) continue;
+        const score = (pre ? 3 : 0) + r.v.length * 2 + (suf.length ? 1 : 0) - k;
+        if (!best || score > best.score) best = { score, parts: [...pres.map(p => ({ a: p.v + '-', m: p.m })), { a: r.v + tail.slice(0, k), m: r.m }, ...suf.map(x => ({ a: '-' + x.v, m: x.m }))].filter(Boolean) };
+        break;
+      }
+    }
+  }
+  if (best) return best.parts;
+  for (const x of AFX.suf) if (SAFESUF.includes(x.v) && w.endsWith(x.v) && w.length - x.v.length >= 4) return [{ a: w.slice(0, -x.v.length), m: '' }, { a: '-' + x.v, m: x.m }];
+  return null;
+}
+function partMeaning(a) {
+  const s = deacc(a).replace(/[^a-z-]/g, '');
+  if (s.endsWith('-') && !s.startsWith('-')) { const x = AFX.pre.find(p => p.v === s.slice(0, -1)); return x ? x.m : ''; }
+  if (s.startsWith('-')) { const x = AFX.suf.find(p => p.v === s.slice(1)); return x ? x.m : ''; }
+  const x = AFX.root.find(r => r.v.length >= 3 && s.startsWith(r.v) && s.length - r.v.length <= 4) || AFX.root.find(r => r.v === s);
+  return x ? x.m : '';
+}
+const wikiClean = t => String(t || '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/'''?/g, '').replace(/^[a-z-]+:/i, '').trim();
+function parseEtym(txt) {
+  const out = { parts: [], plang: '', chain: [] };
+  const i = txt.indexOf('==English=='); if (i < 0) return out;
+  let eng = txt.slice(i + 11); const j = eng.search(/\n==[^=\n][^\n]*==[ \t]*\n/); if (j >= 0) eng = eng.slice(0, j);
+  const m = eng.match(/===+[ \t]*Etymology[^=\n]*===+[ \t]*\n([\s\S]*?)(?=\n=|$)/); if (!m) return out;
+  const AFF = ['af', 'affix', 'prefix', 'pre', 'suffix', 'suf', 'confix', 'con', 'compound', 'com'], ORG = ['inh', 'inh+', 'der', 'der+', 'bor', 'bor+', 'lbor', 'slbor', 'ubor', 'uder', 'cal'];
+  let cand = [];
+  for (const t of m[1].matchAll(/\{\{([^{}]+)\}\}/g)) {
+    const ps = t[1].split('|'), name = ps[0].trim(), pos = [], nm = {};
+    for (const p of ps.slice(1)) { const q = p.match(/^\s*([a-z]+[0-9]*)\s*=(.*)$/i); if (q) nm[q[1]] = q[2].trim(); else pos.push(p.trim()); }
+    if (AFF.includes(name)) {
+      const lang = pos[0], a = pos.slice(1).map(wikiClean).filter(Boolean); if (a.length < 2) continue;
+      if (name.startsWith('pre')) a[0] = a[0].replace(/-?$/, '-');
+      if (name.startsWith('suf')) a[a.length - 1] = a[a.length - 1].replace(/^-?/, '-');
+      cand.push({ lang, parts: a.map((x, k) => ({ a: x, g: wikiClean(nm['t' + (k + 1)] || nm['gloss' + (k + 1)] || '') })) });
+    } else if (ORG.includes(name) && pos[0] === 'en' && pos[1] && pos[2] && !/-pro$/.test(pos[1]) && !out.chain.some(c => c.lang === pos[1])) {
+      out.chain.push({ lang: pos[1], w: wikiClean(pos[2]), g: wikiClean(pos[4] || nm.t || nm.gloss || '') });
+    }
+  }
+  const b = cand.find(c => c.lang === 'en') || cand[0];
+  if (b) { out.parts = b.parts; out.plang = b.lang; }
+  out.chain = out.chain.slice(0, 4);
+  return out;
+}
+async function getEtym(w) {
+  const u = 'https://en.wiktionary.org/w/api.php?' + new URLSearchParams({ action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main', format: 'json', formatversion: '2', origin: '*', titles: w });
+  const r = await fetch(u); if (!r.ok) throw new Error(r.status);
+  const j = await r.json(), pg = j && j.query && j.query.pages && j.query.pages[0];
+  const rv = pg && pg.revisions && pg.revisions[0];
+  return parseEtym((rv && ((rv.slots && rv.slots.main && rv.slots.main.content) || rv.content)) || '');
+}
+const etymPending = {};
+function etymInfo(word) {
+  const w = lc(word), k = '@' + w, c = ONLINE[k];
+  if (c && c.t > Date.now() - 1000 * 60 * 60 * 24 * 60) return Promise.resolve(c.et);
+  if (etymPending[w]) return etymPending[w];
+  return (etymPending[w] = getEtym(w).then(et => { ONLINE[k] = { t: Date.now(), et }; onlineSave(); return et; }).finally(() => { delete etymPending[w]; }));
+}
+function etymHTML(e, et, state) {   // state: 'wait' 調べ中 / 'off' 取れなかった / 'ok'
+  const wk = et && et.parts && et.parts.length;
+  const parts = wk ? et.parts.map(p => ({ a: p.a, m: partMeaning(p.a) || p.g })) : guessParts(e.w);
+  const ch = et && et.chain && et.chain.length ? et.chain.slice().reverse() : [];
+  const chip = p => `<span class="part"><b>${esc(p.a)}</b>${p.m ? `<small>${esc(p.m)}</small>` : ''}</span>`;
+  let h = '<h3>語源・つくり</h3>';
+  if (parts && parts.length) h += `<div class="parts">${parts.map(chip).join('<span class="plus">＋</span>')}</div>`;
+  if (ch.length) h += `<p class="syn chain">${ch.map(c => `${esc(LANGJA[c.lang] || c.lang)} <b>${esc(c.w)}</b>${c.g ? `（${esc(c.g)}）` : ''}`).join(' → ')} → 英語</p>`;
+  if (!(parts && parts.length) && !ch.length) h += `<p class="sub" style="margin:0">${state === 'wait' ? '語源を調べています…' : state === 'off' ? '語源を取得できませんでした（ネットにつながっていないかもしれません）。' : 'この単語の語源は見つかりませんでした。'}</p>`;
+  else h += `<p class="sub small" style="margin:6px 0 0">${wk || ch.length ? '語源：<a href="https://en.wiktionary.org/wiki/' + encodeURIComponent(e.w) + '" target="_blank" rel="noopener">Wiktionary</a>（CC BY-SA）' : ''}${!wk && parts && parts.length ? (ch.length ? '　' : '') + 'つくりはつづりから分けた目安です' : ''}${wk ? '　日本語の意味はアプリの辞書から' : ''}</p>`;
+  return h;
+}
+function paintEtym(e) {
+  const el = $('z-et'); if (!el) return;
+  const k = '@' + lc(e.w), c = ONLINE[k];
+  el.innerHTML = etymHTML(e, c && c.et, c ? 'ok' : 'wait');
+  if (!c) etymInfo(e.w).then(et => { const x = $('z-et'); if (x && x.dataset.w === e.w) x.innerHTML = etymHTML(e, et, 'ok'); }).catch(() => { const x = $('z-et'); if (x && x.dataset.w === e.w) x.innerHTML = etymHTML(e, null, 'off'); });
+}
 function onlineInfo(word) {
   const w = lc(word);
   if (ONLINE[w] && ONLINE[w].t > Date.now() - 1000 * 60 * 60 * 24 * 60) return Promise.resolve(ONLINE[w]);
@@ -779,21 +886,23 @@ function showInfo(e) {
     const paint = o => {
       if (!$('z-info') || box !== $('z-info') || box.dataset.w !== e.w) return;
       const ex = o && o.ex, d = o && o.dict;
-      box.innerHTML = `<h3>例文</h3>${!o ? '<p class="sub" style="margin:0">例文を探しています…</p>' : ex && ex.length ? ex.map(x => `<div class="en">${hl(x.en)}<button class="icon-btn plain" data-say="${esc(x.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(x.ja)}</p>`).join('') : `<p class="sub" style="margin:0">${ex ? 'この単語の例文は見つかりませんでした。' : '例文を取得できませんでした（ネットにつながっていないかもしれません）。'}</p>`}
+      box.innerHTML = `<div id="z-et" data-w="${esc(e.w)}"></div><h3>例文</h3>${!o ? '<p class="sub" style="margin:0">例文を探しています…</p>' : ex && ex.length ? ex.map(x => `<div class="en">${hl(x.en)}<button class="icon-btn plain" data-say="${esc(x.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(x.ja)}</p>`).join('') : `<p class="sub" style="margin:0">${ex ? 'この単語の例文は見つかりませんでした。' : '例文を取得できませんでした（ネットにつながっていないかもしれません）。'}</p>`}
         ${d && d.pos.length ? `<h3>英語の意味</h3>${d.pos.map(p => `<p class="syn"><b>${esc(POS[p.p] || p.p)}</b>：${esc(p.d)}</p>`).join('')}` : ''}
         ${d && d.syn.length ? `<h3>似た単語（英語）</h3><p class="syn">${d.syn.map(x => `<button class="btn sm" data-say="${esc(x)}" style="margin:0 6px 6px 0">${esc(x)}</button>`).join('')}</p>` : ''}
         <p class="sub small" style="margin-top:12px">例文：<a href="https://tatoeba.org" target="_blank" rel="noopener">Tatoeba</a>（CC BY 2.0 FR）　英語の意味：<a href="https://dictionaryapi.dev" target="_blank" rel="noopener">Free Dictionary API</a>（Wiktionary, CC BY-SA）</p>`;
       box.querySelectorAll('[data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
+      paintEtym(e);
     };
     box.dataset.w = e.w; paint(ONLINE[lc(e.w)] || null);
     if (!ONLINE[lc(e.w)]) onlineInfo(e.w).then(paint).catch(() => paint({ ex: null, dict: null }));
     return;
   }
   box.dataset.w = e.w;
-  box.innerHTML = `<h3>例文</h3>${(v.ex || []).map(x => `<div class="en">${hl(x.en)}<button class="icon-btn plain" data-say="${esc(x.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(x.ja)}</p>`).join('')}
+  box.innerHTML = `<div id="z-et" data-w="${esc(e.w)}"></div><h3>例文</h3>${(v.ex || []).map(x => `<div class="en">${hl(x.en)}<button class="icon-btn plain" data-say="${esc(x.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(x.ja)}</p>`).join('')}
     ${v.use ? `<h3>使い方</h3><p style="margin:0;font-weight:600">${esc(v.use)}</p>` : ''}
     ${(v.syn || []).length ? `<h3>似た単語との違い</h3>${v.syn.map(x => `<p class="syn"><b>${esc(x.w)}</b>：${esc(x.diff)}</p>`).join('')}` : ''}`;
   box.querySelectorAll('[data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
+  paintEtym(e);
   window.lucideFill && window.lucideFill();
 }
 function prev() { if (Z && Z.phase === 'see' && Z.i > 0) { Z.i--; draw(); } }

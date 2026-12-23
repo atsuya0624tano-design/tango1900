@@ -1,0 +1,93 @@
+// =====================================================================
+//  語源・つくりの辞書（接頭辞・語根・接尾辞と、その日本語の意味）
+//  単語をつづりから分けるときと、Wiktionary の語源に日本語の意味を付けるときに使います。
+//  a：つづり（「/」で別の形）　m：意味
+// =====================================================================
+window.AFFIX = {
+  pre: [
+    { a: 'ab/abs', m: '離れて' }, { a: 'ad/ac/af/ag/al/an/ap/ar/as/at', m: '〜の方へ' },
+    { a: 'ante', m: '前に' }, { a: 'anti', m: '反対' }, { a: 'auto', m: '自分で' },
+    { a: 'bene', m: '良い' }, { a: 'bi', m: '2つの' }, { a: 'circum', m: '周りに' },
+    { a: 'com/con/col/cor/co', m: '一緒に・完全に' }, { a: 'contra/counter', m: '反対に' },
+    { a: 'de', m: '下へ・離れて・完全に' }, { a: 'dia', m: '横切って・間を' },
+    { a: 'dis/dif/di', m: '否定・離れて' }, { a: 'en/em', m: '〜の中に入れる・〜にする' },
+    { a: 'ex/ef/e', m: '外へ' }, { a: 'extra', m: '外の・超えて' }, { a: 'fore', m: '前に' },
+    { a: 'hyper', m: '超えて・過度に' }, { a: 'in/im/il/ir', m: '否定／中へ' },
+    { a: 'inter', m: '間に' }, { a: 'intro/intra', m: '中へ' }, { a: 'mal', m: '悪い' },
+    { a: 'micro', m: '小さい' }, { a: 'mis', m: '誤って' }, { a: 'mono', m: '1つの' },
+    { a: 'multi', m: '多くの' }, { a: 'non', m: '否定' }, { a: 'ob/oc/of/op', m: '向かって・逆らって' },
+    { a: 'out', m: '外へ・上回る' }, { a: 'over', m: '上に・過度に' }, { a: 'per', m: '通して・完全に' },
+    { a: 'post', m: '後で' }, { a: 'pre', m: '前に' }, { a: 'pro', m: '前へ' },
+    { a: 're', m: 'もう一度・後ろへ' }, { a: 'se', m: '離れて' }, { a: 'semi', m: '半分' },
+    { a: 'sub/suc/suf/sup/sus', m: '下に' }, { a: 'super/sur', m: '上に・超えて' },
+    { a: 'syn/sym', m: '一緒に' }, { a: 'tele', m: '遠く' }, { a: 'trans', m: '越えて' },
+    { a: 'tri', m: '3つの' }, { a: 'ultra', m: '超えて' }, { a: 'un', m: '否定・逆にする' },
+    { a: 'under', m: '下に・足りない' }, { a: 'uni', m: '1つの' }, { a: 'with', m: '後ろへ・逆らって' }
+  ],
+  suf: [
+    { a: 'ation/ition/tion/sion/ion', m: '〜すること（名詞）' }, { a: 'ment', m: '〜すること・結果（名詞）' },
+    { a: 'ness', m: '〜であること（名詞）' }, { a: 'ity/ty', m: '〜な性質（名詞）' },
+    { a: 'ance/ence', m: '〜すること（名詞）' }, { a: 'ancy/ency', m: '〜な状態（名詞）' },
+    { a: 'er/or', m: '〜する人・物' }, { a: 'ist', m: '〜する人・専門家' }, { a: 'ism', m: '〜主義' },
+    { a: 'ant/ent', m: '〜している（形容詞）・〜する人' }, { a: 'able/ible', m: '〜できる（形容詞）' },
+    { a: 'ial/al', m: '〜の（形容詞）・〜すること' }, { a: 'ical/ic', m: '〜の（形容詞）' },
+    { a: 'ative/itive/ive', m: '〜な性質の（形容詞）' }, { a: 'ious/ous', m: '〜の多い（形容詞）' },
+    { a: 'ful', m: '〜に満ちた' }, { a: 'less', m: '〜がない' }, { a: 'ly', m: '〜に（副詞）・〜らしい' },
+    { a: 'ize/ise', m: '〜にする（動詞）' }, { a: 'ify/fy', m: '〜にする（動詞）' },
+    { a: 'ate', m: '〜にする（動詞）・〜の（形容詞）' }, { a: 'en', m: '〜にする（動詞）' },
+    { a: 'ward', m: '〜の方へ' }, { a: 'ship', m: '状態・身分（名詞）' }, { a: 'hood', m: '時期・状態（名詞）' },
+    { a: 'dom', m: '領域・状態（名詞）' }, { a: 'ure', m: '〜すること（名詞）' }, { a: 'age', m: '〜すること・集まり（名詞）' },
+    { a: 'ary/ory', m: '〜の（形容詞）・場所' }, { a: 'ery', m: '場所・性質（名詞）' }, { a: 'ee', m: '〜される人' },
+    { a: 'ish', m: '〜っぽい' }, { a: 'th', m: '〜であること（名詞）' }, { a: 'logy', m: '〜学' },
+    { a: 'ics', m: '〜学' }, { a: 'y', m: '〜の（形容詞）・〜なこと' }
+  ],
+  root: [
+    { a: 'spect/spec/spic', m: '見る' }, { a: 'vid/vis', m: '見る' }, { a: 'dict/dic', m: '言う' },
+    { a: 'port', m: '運ぶ' }, { a: 'fer', m: '運ぶ' }, { a: 'mit/miss', m: '送る' },
+    { a: 'duc/duct', m: '導く' }, { a: 'ject', m: '投げる' }, { a: 'tract', m: '引く' },
+    { a: 'scrib/script', m: '書く' }, { a: 'graph', m: '書く' }, { a: 'ven/vent', m: '来る' },
+    { a: 'ceed/cede/cess/ced', m: '行く' }, { a: 'gress/grad', m: '進む' }, { a: 'pos/pon', m: '置く' },
+    { a: 'press', m: '押す' }, { a: 'pel/puls', m: '押す・追い立てる' }, { a: 'struct/stru', m: '築く' },
+    { a: 'tend/tens/tent', m: '伸ばす・向ける' }, { a: 'cept/ceiv/ceive/cip/cap', m: '取る' },
+    { a: 'fect/fac/fic/fact', m: 'する・作る' }, { a: 'form', m: '形' }, { a: 'log', m: '言葉・学問' },
+    { a: 'phon', m: '音' }, { a: 'bio', m: '命' }, { a: 'geo', m: '土地' }, { a: 'chron', m: '時' },
+    { a: 'cred', m: '信じる' }, { a: 'cur/curr/curs', m: '走る・流れる' }, { a: 'jud', m: '判断する' },
+    { a: 'lect/leg', m: '選ぶ・読む' }, { a: 'loc', m: '場所' }, { a: 'man/manu', m: '手' },
+    { a: 'mot/mov/mob', m: '動く' }, { a: 'nat', m: '生まれる' }, { a: 'pend/pens', m: 'つるす・はかる・払う' },
+    { a: 'plic/ply/plex', m: '折る・重ねる' }, { a: 'quir/quest/quis', m: '求める' },
+    { a: 'rupt', m: '壊れる' }, { a: 'sci', m: '知る' }, { a: 'sent/sens', m: '感じる' },
+    { a: 'sist/stat/stit/stan', m: '立つ' }, { a: 'solv/solu', m: 'ゆるめる・解く' },
+    { a: 'spir', m: '息をする' }, { a: 'tain/ten/tin', m: '保つ' }, { a: 'tort', m: 'ねじる' },
+    { a: 'vert/vers', m: '向ける・回す' }, { a: 'voc/vok', m: '呼ぶ・声' }, { a: 'volv/volu', m: '転がる・回る' },
+    { a: 'mand/mend', m: '命じる・任せる' }, { a: 'nounc/nunci', m: '知らせる' }, { a: 'clud/clus/clos', m: '閉じる' },
+    { a: 'cogn/gnos', m: '知る' }, { a: 'corp', m: '体' }, { a: 'dem', m: '人々' }, { a: 'fid', m: '信頼する' },
+    { a: 'flu/flux', m: '流れる' }, { a: 'fund/found', m: '底' }, { a: 'gen', m: '生む・種類' },
+    { a: 'grat', m: '喜び・感謝' }, { a: 'hab/hibit', m: '持つ' }, { a: 'labor/labo', m: '働く' },
+    { a: 'lev', m: '上げる・軽い' }, { a: 'lumin/lum', m: '光' }, { a: 'medi', m: '中間' },
+    { a: 'memor/mem', m: '記憶' }, { a: 'mort', m: '死' }, { a: 'mut', m: '変える' }, { a: 'nov', m: '新しい' },
+    { a: 'opt', m: '選ぶ' }, { a: 'pass/pat', m: '苦しむ・耐える' }, { a: 'ped', m: '足' }, { a: 'pet', m: '求める・向かう' },
+    { a: 'popul/publ', m: '人々' }, { a: 'prim/prin', m: '最初の' }, { a: 'punct', m: '点・刺す' },
+    { a: 'rat', m: '数える・考える' }, { a: 'rect/reg', m: 'まっすぐ・治める' }, { a: 'sequ/secu', m: '後に続く' },
+    { a: 'sign', m: 'しるし' }, { a: 'simil/simul', m: '似た・同時の' }, { a: 'soci', m: '仲間' },
+    { a: 'sum', m: '取る' }, { a: 'tact/tang', m: '触れる' }, { a: 'temp', m: '時' }, { a: 'terr', m: '土地' },
+    { a: 'test', m: '証言する' }, { a: 'tribut', m: '与える・割り当てる' }, { a: 'turb', m: 'かき乱す' },
+    { a: 'urb', m: '都市' }, { a: 'vac/van', m: '空の' }, { a: 'val/vail', m: '価値・強い' },
+    { a: 'vari', m: '変わる' }, { a: 'ver', m: '真実' }, { a: 'viv/vit', m: '生きる' }, { a: 'vol', m: '望む・意志' },
+    { a: 'cid/cis', m: '切る・落ちる' }, { a: 'claim/clam', m: '叫ぶ' }, { a: 'cult', m: '耕す' },
+    { a: 'dur', m: '続く・固い' }, { a: 'empt/em', m: '買う・取る' }, { a: 'fin', m: '終わり・限り' },
+    { a: 'flect/flex', m: '曲げる' }, { a: 'frag/fract', m: '壊す' }, { a: 'here/hes', m: 'くっつく' },
+    { a: 'junct/join', m: 'つなぐ' }, { a: 'lig/ly', m: '結ぶ' }, { a: 'merg/mers', m: '浸す' },
+    { a: 'migr', m: '移る' }, { a: 'min', m: '小さい・突き出る' }, { a: 'nomin/nom', m: '名前' },
+    { a: 'norm', m: '基準' }, { a: 'oper', m: '働く' }, { a: 'par', m: '等しい・用意する' },
+    { a: 'part', m: '部分' }, { a: 'plor', m: '叫ぶ' }, { a: 'sat', m: '十分な' }, { a: 'serv', m: '仕える・保つ' },
+    { a: 'sid/sed', m: '座る' }, { a: 'strict/strain', m: 'しめつける' }, { a: 'sume', m: '取る' },
+    { a: 'tribe', m: '与える' }, { a: 'vent', m: '来る' }, { a: 'vers', m: '向ける' }
+  ]
+};
+window.LANGJA = {
+  la: 'ラテン語', LL: '後期ラテン語', ML: '中世ラテン語', NL: '近代ラテン語', grc: '古代ギリシャ語', el: 'ギリシャ語',
+  fr: 'フランス語', fro: '古フランス語', frm: '中期フランス語', xno: 'アングロ・フランス語', 'xno-': 'アングロ・フランス語',
+  ang: '古英語', enm: '中英語', en: '英語', non: '古ノルド語', it: 'イタリア語', es: 'スペイン語', pt: 'ポルトガル語',
+  de: 'ドイツ語', nl: 'オランダ語', dum: '中期オランダ語', ar: 'アラビア語', fa: 'ペルシャ語', sa: 'サンスクリット',
+  'gem-pro': 'ゲルマン祖語', 'ine-pro': '印欧祖語', 'itc-pro': 'イタリック祖語', 'VL.': '俗ラテン語', VL: '俗ラテン語'
+};

@@ -182,3 +182,11 @@ textarea{width:100%;font-size:14px;font-family:ui-monospace,Menlo,monospace}
 .hero .range svg{width:16px;height:16px;vertical-align:-2px;margin-right:4px}
 .fcard .word.je{font-size:28px;line-height:1.35}
 @media(max-width:600px){.fcard .word.je{font-size:24px}}
+
+/* ---------- 語源・つくり ---------- */
+.info .parts{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px}
+.info .part{display:inline-flex;flex-direction:column;background:var(--fill);border-radius:12px;padding:6px 12px;line-height:1.25}
+.info .part b{font-size:17px;font-weight:900}
+.info .part small{font-size:12px;font-weight:700;color:var(--sub)}
+.info .plus{font-weight:900;color:var(--sub)}
+.info .chain{font-size:14px;line-height:1.6}
