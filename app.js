@@ -50,7 +50,8 @@ const DEF = () => ({
   knownEx: false,
   miss: {},             // { 番号: 間違えた回数 }
   set: { auto: true, voice: 'rec', rate: 0.9, size: 10, order: 'r', inc: false, dir: 'ej', retry: true, fit: true, lorder: 's', wsort: 'n' },
-  rng: { learn: [MINN, Math.min(MAXN, MINN + 99)], test: [MINN, Math.min(MAXN, MINN + 99)], weak: [MINN, MAXN] },
+  rng: { learn: [MINN, Math.min(MAXN, MINN + 99)], test: [MINN, Math.min(MAXN, MINN + 99)], weak: [MINN, MAXN], lis: [MINN, Math.min(MAXN, MINN + 99)] },
+  lis: { pat: 'eje', rep: 1, gap: 'm', ord: 's', tg: 'all', loop: false, rate: 1 },   // 聞く
 });
 function plusDays(k) { const d = new Date(); d.setDate(d.getDate() + k); return fmt(d); }
 let S = load();
@@ -61,7 +62,7 @@ function load() {
   } catch (e) {}
   return DEF();
 }
-function fillState(r) { const d = DEF(); return { ...d, ...r, plan: { ...d.plan, ...r.plan }, set: { ...d.set, ...r.set }, rng: { ...d.rng, ...r.rng } }; }
+function fillState(r) { const d = DEF(); return { ...d, ...r, plan: { ...d.plan, ...r.plan }, set: { ...d.set, ...r.set }, rng: { ...d.rng, ...r.rng }, lis: { ...d.lis, ...r.lis } }; }
 // 保存は2か所：すぐ読める場所（localStorage）と、広い場所（IndexedDB）。片方が消えたり、いっぱいになったりしても、もう片方から戻す
 const kv = (() => {
   let dbp = null;
@@ -107,7 +108,7 @@ const syKeep = () => { const j = SY ? JSON.stringify(SY) : null; try { j ? local
 const syWords = () => { if (SY) { SY.wd = true; syKeep(); } };
 const sj = o => o && typeof o === 'object' ? Array.isArray(o) ? '[' + o.map(sj).join() + ']' : '{' + Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + sj(o[k])).join() + '}' : String(JSON.stringify(o));
 const same = (a, b) => sj(a) === sj(b);
-const LOCAL = ['hq', 'voice', 'off'];
+const LOCAL = ['hq', 'voice', 'off', 'jv'];
 function syState() { const o = JSON.parse(JSON.stringify(S)); delete o.t; for (const k of LOCAL) delete o.set[k]; return o; }   // 音声の設定は端末ごと
 // 3つを比べて合わせる：b＝前にそろえた時、l＝この端末、c＝預けたデータ。片方だけ変わった所は変わったほう、両方なら合わせる
 function merge3(b, l, c, pref = 'l', key = '') {
@@ -850,7 +851,8 @@ function renderLearn() {
   if (!WORDS.length) { el.innerHTML = `<h1>学習</h1>${emptyWords()}`; return; }
   const seg = (k, t) => `<button data-seg="${k}" aria-pressed="${learnSeg === k}">${t}</button>`;
   let body = '';
-  if (learnSeg === 'new') {
+  if (learnSeg === 'lis') body = lisForm();
+  else if (learnSeg === 'new') {
     const [a, b] = S.rng.learn, rc = recent(['new'], 2);
     body = `<div class="group"><h2>新しく覚える</h2><div class="card pad">
       <p class="sub" style="margin:0 0 12px">まだ覚えていない単語を、1セットずつ「見る → 答える」で進めます。範囲の最後まで自動で続きます。</p>
@@ -904,7 +906,8 @@ function renderLearn() {
       <div class="flex" style="margin-top:14px"><button class="btn pri" id="k-go">${ic('check')}登録</button><button class="btn" id="k-del">登録を消す</button></div>
     </div><div class="foot">たくさん登録したときは、最初の復習を最大7日に分けて出します。</div></div>`;
   }
-  el.innerHTML = `<h1>学習</h1><div class="seg" role="group" aria-label="学習の種類">${seg('new', '覚える')}${seg('rev', '復習')}${seg('test', 'テスト')}${seg('reg', '記録する')}</div>${body}`;
+  el.innerHTML = `<h1>学習</h1><div class="seg" role="group" aria-label="学習の種類">${seg('new', '覚える')}${seg('rev', '復習')}${seg('test', 'テスト')}${seg('lis', '聞く')}${seg('reg', '記録する')}</div>${body}`;
+  if (learnSeg === 'lis') lisWire();
   for (const b of el.querySelectorAll('[data-seg]')) b.onclick = () => { learnSeg = b.dataset.seg; renderLearn(); window.lucideFill && window.lucideFill(); };
   if (learnSeg === 'new') {
     $('l-go').onclick = () => { const [a, b] = readRange('l-a', 'l-b'); S.rng.learn = [a, b]; S.set.size = +$('l-size').value; S.set.lorder = $('l-ord').value; S.set.inc = $('l-inc').checked; save(); startNew(a, b, S.set.inc); };
@@ -912,7 +915,7 @@ function renderLearn() {
     $('r-go').onclick = () => startReview(null);
   } else if (learnSeg === 'test') {
     $('t-go').onclick = () => { const [a, b] = readRange('t-a', 't-b'); S.rng.test = [a, b]; S.set.order = $('t-o').value; S.set.dir = $('t-d').value; save(); startTestRange(a, b, S.set.order); };
-  } else {
+  } else if (learnSeg === 'reg') {
     const INFO = { new: '今日はじめて覚えた単語として、明日（1日目）から復習に入れます。', perfect: '3日目の復習から始めます（1日目は飛ばす）。', weak: '苦手単語帳の単語は明日から、それ以外は3日目から復習します。', more: '全部、明日（1日目）から復習します。', zero: '覚えた記録を消して苦手単語帳に入れ、プランの「新しく覚える」にもう一度入れます。' };
     const info = () => { $('g-info').textContent = '→ ' + INFO[$('g-r').value]; }; $('g-r').onchange = info; info();
     $('g-go').onclick = () => {
@@ -1069,6 +1072,7 @@ function renderSettings() {
       <li>もう覚えている単語は「学習 → 記録する」で登録する</li>
       <li>毎日ホームの「今日の分をはじめる」を押す（復習 → 新しい単語の順）</li>
       <li>紙で勉強した日は「学習 → 記録する」で範囲と結果を入れる</li>
+      <li>手がふさがっているときは「学習 → 聞く」で、範囲と読み方を選んで流す</li>
       <li>間違えた単語は「苦手」にたまるので、「苦手だけテスト」で仕上げる</li>
     </ol><p class="sub small" style="margin:12px 0 0">キーボード：Enter で答え合わせ・次へ、← → で前後、Space で発音、Esc でやめる。スマホは「見る」の画面を左右にスワイプ。</p></div></div>
     <div class="group"><h2>アプリ</h2><div class="card"><div class="row"><div class="grow">${esc(verLabel(VER))}<div class="sub small" id="u-msg">新しい版が出ると、開いたときに自動で切りかわります</div></div><button class="btn sm" id="u-go">確かめる</button></div></div></div>`;
@@ -1095,7 +1099,7 @@ function renderSettings() {
     try { localStorage.setItem(WKEY, JSON.stringify(got)); } catch (e) { $('w-msg').innerHTML = '<span class="warn">保存できませんでした（ブラウザの保存領域が足りません）</span>'; return; }
     const ns = new Set(got.map(r => r[0])), max = Math.max(...ns), miss = []; for (let i = 1; i <= max; i++) if (!ns.has(i)) miss.push(i);
     $('w-msg').textContent = `${got.length}語を読み込みました${miss.length ? `（抜けている番号：${miss.slice(0, 5).join(', ')}${miss.length > 5 ? ' ほか' + (miss.length - 5) + '個' : ''}）` : ''}。画面を読み込み直します…`;
-    S.plan.from = Math.min(...ns); S.plan.to = max; S.rng.learn = [S.plan.from, Math.min(max, S.plan.from + 99)]; S.rng.test = [...S.rng.learn]; save();
+    S.plan.from = Math.min(...ns); S.plan.to = max; S.rng.learn = [S.plan.from, Math.min(max, S.plan.from + 99)]; S.rng.test = [...S.rng.learn]; S.rng.lis = [...S.rng.learn]; save();
     syWords(); askPersist(); Promise.race([Promise.allSettled([kv.set('words', got), saveKv()]), new Promise(r => setTimeout(r, 2000))]).then(() => setTimeout(() => { location.hash = 'home'; location.reload(); }, 900));
   };
   const box = $('d-box');
@@ -1389,6 +1393,7 @@ function swipe(el) {
 addEventListener('keydown', ev => {
   if (!Z || sess.classList.contains('hide')) return;
   const inInput = ev.target && ev.target.id === 'z-in';
+  if (Z.kind === 'listen') return;
   if (ev.key === 'Escape') { ev.preventDefault(); return quit(); }
   if (Z.phase === 'see') {
     if (ev.key === 'ArrowRight' || ev.key === 'Enter') { ev.preventDefault(); next(); }
@@ -1397,6 +1402,146 @@ addEventListener('keydown', ev => {
   } else if (Z.phase === 'ask' && Z.done && ev.key === 'Enter' && !inInput && ev.target.tagName !== 'BUTTON') { ev.preventDefault(); next(); }
   else if (Z.phase === 'ask' && Z.done && ev.key === ' ' && ev.target.tagName !== 'BUTTON') { ev.preventDefault(); Z.last && say(Z.last.w); }
 });
+
+// =====================================================================
+//  聞く（読み聞かせ）：範囲の単語を、選んだ順番で自動で読み続ける
+// =====================================================================
+const LP = {   // 読み方。en：英語、ja：日本語、ex：例文、xj：例文の訳、th：考える間
+  eje: ['英語 → 日本語 → 英語', ['en', 'ja', 'en']], ej: ['英語 → 日本語', ['en', 'ja']], je: ['日本語 →（考える間）→ 英語', ['ja', 'th', 'en']],
+  ejx: ['英語 → 日本語 → 例文', ['en', 'ja', 'ex']], ex: ['英語 → 例文', ['en', 'ex']], ejxx: ['英語 → 日本語 → 例文 → 例文の訳', ['en', 'ja', 'ex', 'xj']],
+  jex: ['日本語 →（考える間）→ 英語 → 例文', ['ja', 'th', 'en', 'ex']], xx: ['例文 → 例文の訳', ['ex', 'xj']], e: ['英語だけ', ['en']]
+};
+const LG = { s: ['短い', 350], m: ['ふつう', 800], l: ['長い', 1800] };
+const opt = (o, v) => o.map(([k, t]) => `<option value="${k}" ${String(k) === String(v) ? 'selected' : ''}>${t}</option>`).join('');
+const jaVoices = () => { try { return speechSynthesis.getVoices().filter(v => /^ja/i.test(v.lang)); } catch (e) { return []; } };
+function jaVoice() { const vs = jaVoices(); return vs.find(v => v.name === S.set.jv) || vs.find(v => /Natural|Premium|Enhanced|プレミアム|拡張/i.test(v.name)) || vs.find(v => /O-?Ren|Kyoko|Hattori|Otoya|Nanami|Keita|Google/i.test(v.name)) || vs[0] || null; }
+// 意味を読み上げやすい文にする：（with）など英語の注は読まない、［ ］は言いかえとして続けて読む
+const jaNote = t => {   // 〔 〕の注。～s → 複数形で、the ～ → ザをつけて
+  const x = t.replace(/^(通例|しばしば) */, ''), h = x === t ? '' : t.startsWith('通例') ? '通例、' : 'しばしば、';
+  if (!/[A-Za-z]/.test(x)) return t.replace(/[~・]/g, '') + '、';
+  if (/^the [A-Z][-~]$/.test(x)) return h + 'ザをつけて、大文字で、'; if (/^the ~(\(s\))?$/.test(x)) return h + 'ザをつけて、'; if (/^[A-Z]~$/.test(x)) return h + '大文字で、'; if (/^a ~$/.test(x)) return h + 'アをつけて、'; if (/^one's ~/.test(x)) return h + "one'sをつけて、"; if (/^the ~[a-z]+$/.test(x)) return h + 'ザをつけた複数形で、'; if (/^~[a-z]+$/.test(x)) return h + '複数形で、';
+  return h + x.replace(/~/g, '').replace(/ *\/ */g, '、').replace(/ {2,}/g, ' ').trim() + '、';
+};
+// ［ ］は言いかえ：「を論証［証明］する」→「を論証する、証明する」
+const jaSwap = t => { const base = t.replace(/\[[^\]]*\]/g, ''), out = [base]; t.replace(/\[([^\]]*)\]/g, (m, b, k) => { const rest = t.slice(k + m.length).replace(/\[[^\]]*\]/g, ''); for (const y of b.split('、')) out.push(y.replace(/など$/, '') + rest); }); return out.join('、'); };
+const jaRead = m => String(m).normalize('NFKC').replace(/〜/g, '~').replace(/〔([^〕]*)〕/g, (_, t) => '〔' + jaNote(t)).split(';').map(x => x.replace(/\([^)]*[A-Za-z][^)]*\)/g, '').replace(/\[[^\]]*\]/g, b => b.replace(/,/g, '、')).split(',').map(y => { const k = y.lastIndexOf('〔') < 0 ? 0 : y.lastIndexOf('、', y.indexOf('[') < 0 ? y.length : y.indexOf('[')) + 1; return y.slice(0, k) + jaSwap(y.slice(k)); }).join('、').replace(/[()~…「」〔]/g, '').replace(/、{2,}/g, '、').replace(/、+$/, '').trim()).filter(Boolean).join('。');
+const lisEx = e => { const k = lc(e.w), x = EX[k], n = NOTES[k], o = ONLINE[k]; return x && x.ex && x.ex[0] ? x.ex[0] : n && n.en ? { en: n.en, ja: n.ja } : (o && o.ex && o.ex[0]) || null; };
+const lisItems = (a, b, tg) => WORDS.filter(e => e.n >= a && e.n <= b && (tg === 'weak' ? isWeak(e.w) : tg === 'yet' ? !learned(e) : true));
+function lisForm() {
+  const L = S.lis, [a, b] = S.rng.lis;
+  return `<div class="group"><h2>聞く（自動で読み上げ）</h2><div class="card pad">
+    <div class="lf lf3"><label class="field">はじめ<input id="i-a" type="number" inputmode="numeric" value="${a}"></label><label class="field">おわり<input id="i-b" type="number" inputmode="numeric" value="${b}"></label><label class="field">単語<select id="i-tg">${opt([['all', '全部'], ['weak', '苦手だけ'], ['yet', 'まだ覚えてない']], L.tg)}</select></label></div>
+    <label class="field lf1">読み方<select id="i-pat">${opt(Object.entries(LP).map(([k, v]) => [k, v[0]]), L.pat)}</select></label>
+    <div class="lf"><label class="field">1語を<select id="i-rep">${opt([[1, '1回'], [2, '2回'], [3, '3回']], L.rep)}</select></label><label class="field">順番<select id="i-ord">${opt([['s', '番号順'], ['r', 'バラバラ']], L.ord)}</select></label><label class="field">間（ま）<select id="i-gap">${opt(Object.entries(LG).map(([k, v]) => [k, v[0]]), L.gap)}</select></label><label class="field">速さ<select id="i-rate">${opt([[0.8, 'ゆっくり'], [1, 'ふつう'], [1.25, '速い'], [1.5, 'もっと速い']], L.rate)}</select></label></div>
+    <div class="row" style="padding:14px 0 0;min-height:0"><label for="i-loop">最後まで行ったら、くり返す</label><input type="checkbox" class="switch" id="i-loop" ${L.loop ? 'checked' : ''}></div>
+    <p class="sub small" id="i-cnt" style="margin:10px 0"></p><button class="btn pri wide" id="i-go">${ic('play')}聞きはじめる</button></div>
+    <div class="card" id="i-jvb" style="margin-top:10px"><div class="row"><label for="i-jv">日本語の声</label><select id="i-jv" style="max-width:52%"></select><button class="icon-btn" id="i-jt" aria-label="日本語の声を試す">${ic('volume-2')}</button></div></div>
+    <div class="foot">英語は録音した声、日本語は端末の声で読みます。流している間は画面が自動で消えません。ロックしたり、ほかのアプリに移ったりすると、止まることがあります。</div></div>`;
+}
+function lisWire() {
+  const read = () => { const [a, b] = readRange('i-a', 'i-b'); S.rng.lis = [a, b]; Object.assign(S.lis, { tg: $('i-tg').value, pat: $('i-pat').value, rep: +$('i-rep').value, ord: $('i-ord').value, gap: $('i-gap').value, rate: +$('i-rate').value, loop: $('i-loop').checked }); return lisItems(a, b, S.lis.tg); };
+  const upd = () => {
+    const it = read(), P = LP[S.lis.pat][1], g = LG[S.lis.gap][1] / 1000, len = it.reduce((t, e) => t + jaRead(e.m).length, 0) / (it.length || 1), sec = it.length * (S.lis.rep * (P.reduce((t, k) => t + (k === 'th' ? lisThink() / 1000 - g : { en: 1, ja: len / 6 + .4, ex: 2.4, xj: 3.6 }[k] / S.lis.rate), 0) + g * P.length) + g / 2), mi = Math.round(sec / 60);
+    $('i-cnt').textContent = it.length ? `${it.length}語・約${mi < 1 ? '1分' : mi < 60 ? mi + '分' : Math.floor(mi / 60) + '時間' + (mi % 60 ? mi % 60 + '分' : '')}${S.lis.loop ? '（くり返し）' : ''}` : 'この範囲に、あてはまる単語がありません'; $('i-go').disabled = !it.length;
+    $('i-jvb').classList.toggle('hide', !P.some(k => k === 'ja' || k === 'xj'));
+  };
+  for (const id of ['i-a', 'i-b', 'i-tg', 'i-pat', 'i-rep', 'i-ord', 'i-gap', 'i-rate', 'i-loop']) $(id).addEventListener(id === 'i-a' || id === 'i-b' ? 'input' : 'change', () => { upd(); if (id !== 'i-a' && id !== 'i-b') save(); });
+  const jv = () => { if (!$('i-jv')) return; const vs = jaVoices(), v = jaVoice(); $('i-jv').innerHTML = vs.length ? vs.map(x => `<option ${v && x.name === v.name ? 'selected' : ''}>${esc(x.name)}</option>`).join('') : '<option value="">見つかりません</option>'; };
+  jv(); if (!jaVoices().length) setTimeout(jv, 600);
+  $('i-jv').onchange = () => { S.set.jv = $('i-jv').value; save(); $('i-jt').click(); };
+  $('i-jt').onclick = () => { ++sayId; stopAudio(); lisTTS('運ぶ。伝える。', 'ja'); };
+  $('i-go').onclick = () => { const it = read(); save(); if (it.length) lisStart(it); };
+  upd();
+}
+const lisThink = () => Math.max(1500, LG[S.lis.gap][1] * 2.5);
+let LS = null, lisU = null, lisLock = null;   // LS = { items, i, r, tok, on, pat, round }
+const lisWait = (ms, tok) => new Promise(r => setTimeout(r, ms)).then(() => !!LS && LS.tok === tok);
+function lisTTS(text, lang) {   // 端末の声。終わりの知らせが来ない端末のために、時間でも進める
+  return new Promise(res => {
+    if (!canTTS || !text) return res(); let done = false; const end = () => { if (!done) { done = true; clearTimeout(t); res(); } };
+    const rt = S.lis.rate || 1, t = setTimeout(end, (text.length * (lang === 'ja' ? 260 : 110) + 3500) / Math.min(1, rt));
+    try {
+      const u = lisU = new SpeechSynthesisUtterance(text), v = lang === 'ja' ? jaVoice() : (S.set.voice.startsWith('v:') && enVoices().find(x => x.name === S.set.voice.slice(2))) || bestVoice();
+      u.lang = lang === 'ja' ? 'ja-JP' : 'en-US'; if (v) { u.voice = v; u.lang = v.lang; } u.rate = Math.max(.5, Math.min(2, rt * (lang === 'ja' ? 1.05 : .9))); u.onend = u.onerror = end; speechSynthesis.speak(u);
+    } catch (e) { end(); }
+  });
+}
+function lisRec(url, tok) {   // 録音を最後まで流す。鳴らせなければ false
+  return new Promise(res => {
+    let done = false; const end = ok => { if (done) return; done = true; clearTimeout(t); player.onended = player.onerror = player.onpause = player.onplaying = null; res(ok); }, t = setTimeout(() => end(true), 20000);
+    try {
+      player.onended = player.onerror = player.onpause = null; player.pause(); player.src = url; player.playbackRate = player.defaultPlaybackRate = S.lis.rate || 1; player.onended = () => end(true); player.onerror = () => end(false);
+      player.onplaying = () => { player.onpause = () => { if (!player.ended && LS && LS.tok === tok && LS.on) { end(true); lisPause(); } }; };   // イヤホンが抜けた、電話が来たなど
+      const p = player.play(); if (p && p.catch) p.catch(() => end(false));
+    } catch (e) { end(false); }
+  });
+}
+async function lisEn(text, tok) {
+  if (S.set.voice === 'rec' && player) {
+    const src = recSrc(text); let url = null;
+    try { if (src) url = BURL[src] || await Promise.race([getBlob(src), new Promise((_, j) => setTimeout(() => j(new Error('slow')), 5000))]); else { const b = await idb.get(hqKey(text)); if (b) url = URL.createObjectURL(b); } } catch (e) {}
+    if (!LS || LS.tok !== tok) return; if (url && await lisRec(url, tok)) return; if (!LS || LS.tok !== tok) return;
+  }
+  return lisTTS(text, 'en');
+}
+function lisStart(items) {
+  ++sayId; stopAudio(); LS = { base: items, items: S.lis.ord === 'r' ? shuffle(items.slice()) : items.slice(), i: 0, r: 0, tok: 0, on: false, pat: LP[S.lis.pat], round: 1 };
+  try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}   // iPhone は、押した瞬間に一度使うと、あとから自動で話せる
+  Z = { kind: 'listen', phase: 'listen' }; openSession(); lisDraw(); lisPlay();
+  try { const m = navigator.mediaSession; if (m) for (const [k, f] of [['play', lisPlay], ['pause', lisPause], ['nexttrack', () => lisMove(1)], ['previoustrack', () => lisMove(-1)]]) m.setActionHandler(k, f); } catch (e) {}
+}
+async function lisWake(on) { try { if (on && navigator.wakeLock && !lisLock) { lisLock = await navigator.wakeLock.request('screen'); lisLock.addEventListener('release', () => { lisLock = null; }); if (!LS || !LS.on) lisWake(false); } else if (!on && lisLock) { const l = lisLock; lisLock = null; await l.release(); } } catch (e) {} }
+function lisDraw() {
+  const [a, b] = S.rng.lis, e = LS.items[LS.i], P = LS.pat[1], x = P.includes('ex') || P.includes('xj') ? lisEx(e) : null, hid = P[0] === 'ja', wk = isWeak(e.w);
+  sess.innerHTML = `<div class="top"><button class="icon-btn" id="z-x" aria-label="やめる">${ic('x')}</button><div class="t">聞く ${LS.i + 1} / ${LS.items.length}${LS.round > 1 ? `（${LS.round}周目）` : ''}<small>No.${a}〜${b}・${esc(LS.pat[0])}</small></div></div>
+    <div class="progress"><i style="width:${(LS.i + 1) / LS.items.length * 100}%"></i></div>
+    <div class="lis" id="i-card"><div class="lis-h"><span class="no">No.${e.n}</span>${lvChip(e)}<span class="grow"></span><button class="icon-btn plain" id="i-wk" aria-pressed="${wk}" aria-label="${wk ? '苦手から外す' : '苦手に入れる'}">${ic(wk ? 'bookmark-check' : 'bookmark-plus')}</button></div>
+      <div class="lw ${hid ? 'wait' : ''}" data-p="en">${esc(e.w)}</div>
+      ${P.includes('ja') || P.includes('en') ? `<div class="lm" data-p="ja">${esc(bkMean(e.m))}</div>` : ''}
+      ${P.includes('ex') || P.includes('xj') ? `<div class="lx"><p class="le ${hid ? 'wait' : ''}" data-p="ex">${x ? bkHl(e.w, x.en) : '例文を探しています…'}</p><p class="lj" data-p="xj">${x ? esc(x.ja) : ''}</p></div>` : ''}</div>
+    <div class="lis-c"><button class="icon-btn" id="i-prev" aria-label="前の単語">${ic('skip-back')}</button><button class="icon-btn big" id="i-pp"></button><button class="icon-btn" id="i-next" aria-label="次の単語">${ic('skip-forward')}</button></div>`;
+  $('z-x').onclick = lisClose; $('i-prev').onclick = () => lisMove(-1); $('i-next').onclick = () => lisMove(1); $('i-pp').onclick = () => (LS.on ? lisPause() : lisPlay());
+  $('i-wk').onclick = () => { const w = isWeak(e.w); w ? delWeak(e.w) : addWeak(e.w); toast(w ? '苦手から外しました' : '苦手に入れました'); $('i-wk').innerHTML = ic(w ? 'bookmark-plus' : 'bookmark-check'); $('i-wk').setAttribute('aria-pressed', !w); };
+  let x0 = null, y0 = 0; const c = $('i-card'); c.addEventListener('touchstart', v => { x0 = v.touches[0].clientX; y0 = v.touches[0].clientY; }, { passive: true }); c.addEventListener('touchend', v => { if (x0 == null) return; const dx = v.changedTouches[0].clientX - x0, dy = v.changedTouches[0].clientY - y0; x0 = null; if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) lisMove(dx < 0 ? 1 : -1); }, { passive: true });
+  lisBtn(); try { if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: e.w, artist: bkMean(e.m), album: APP, artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch (err) {}
+}
+function lisBtn() { const b = $('i-pp'); if (!b || !LS) return; b.innerHTML = ic(LS.on ? 'pause' : 'play'); b.setAttribute('aria-label', LS.on ? '止める' : '再生'); try { if (navigator.mediaSession) navigator.mediaSession.playbackState = LS.on ? 'playing' : 'paused'; } catch (e) {} }
+const lisMark = p => { for (const el of sess.querySelectorAll('[data-p]')) { const on = el.dataset.p === p; el.classList.toggle('on', on); if (on) el.classList.remove('wait'); } };
+async function lisPlay() {
+  if (!LS || LS.on) return; const L = LS, tok = ++L.tok, ok = () => LS === L && L.tok === tok, gap = LG[S.lis.gap][1]; L.on = true; lisBtn(); lisWake(true);
+  while (ok()) {
+    const e = L.items[L.i], P = L.pat[1], needX = P.includes('ex') || P.includes('xj');
+    for (const n of L.items.slice(L.i, L.i + 4)) {   // 次の音声と例文を先に用意
+      const r = recSrc(n.w); if (r) getBlob(r).catch(() => {}); if (!needX) continue; const x = lisEx(n), y = x && recSrc(x.en); if (y) getBlob(y).catch(() => {}); if (!x && navigator.onLine !== false && !ONLINE[lc(n.w)]) onlineInfo(n.w).catch(() => {});
+    }
+    for (; L.r < S.lis.rep; L.r++) {
+      for (let j = 0; j < P.length; j++) {
+        const p = P[j]; if (p === 'th') { if (!await lisWait(lisThink() - gap, tok)) return; continue; }
+        let x = needX ? lisEx(e) : null;
+        if ((p === 'ex' || p === 'xj') && !x) { for (let t = 0; t < 8 && !x && navigator.onLine !== false && !ONLINE[lc(e.w)]; t++) { if (!await lisWait(300, tok)) return; x = lisEx(e); } if (!x) { const q = sess.querySelector('[data-p=ex]'); if (q) q.textContent = 'この単語の例文はありません'; continue; } sess.querySelector('[data-p=ex]').innerHTML = bkHl(e.w, x.en); sess.querySelector('[data-p=xj]').textContent = x.ja; }
+        lisMark(p);
+        if (p === 'en') await lisEn(e.w, tok); else if (p === 'ex') await lisEn(x.en, tok); else await lisTTS(p === 'ja' ? jaRead(e.m) : x.ja, 'ja');
+        if (!ok()) return; lisMark(''); if (!await lisWait(gap, tok)) return;
+      }
+    }
+    L.r = 0; if (!await lisWait(gap * .5, tok)) return;
+    if (L.i < L.items.length - 1) L.i++; else if (S.lis.loop) { L.i = 0; L.round++; if (S.lis.ord === 'r') shuffle(L.items); } else return lisEnd();
+    lisDraw();
+  }
+}
+function lisPause() { if (!LS || !LS.on) return; LS.on = false; LS.tok++; if (player) player.onpause = null; stopAudio(); lisMark(''); lisBtn(); lisWake(false); }
+function lisMove(d) { if (!LS) return; const on = LS.on, n = LS.items.length; lisPause(); LS.r = 0; LS.i = S.lis.loop ? (LS.i + d + n) % n : Math.max(0, Math.min(n - 1, LS.i + d)); lisDraw(); if (on) setTimeout(() => { if (LS && !LS.on) lisPlay(); }, 120); }
+function lisEnd() {
+  LS.on = false; LS.tok++; lisWake(false); lisBtn(); const it = LS.base;
+  sess.innerHTML = `<div class="done-card"><div class="big">${it.length}語</div><p class="sub" style="margin:8px 0 20px">最後まで聞きました</p><div class="flex" style="justify-content:center"><button class="btn pri" id="e-home">ホームに戻る</button><button class="btn" id="i-again">${ic('play')}もう1周聞く</button></div></div>`;
+  $('e-home').onclick = () => { lisClose(); go('home'); }; $('i-again').onclick = () => lisStart(it);
+}
+function lisClose() { if (LS) { LS.tok++; LS.on = false; } LS = null; if (player) player.onended = player.onpause = player.onerror = null; lisWake(false); try { const m = navigator.mediaSession; if (m) { m.metadata = null; m.playbackState = 'none'; for (const k of ['play', 'pause', 'nexttrack', 'previoustrack']) m.setActionHandler(k, null); } } catch (e) {} closeSession(); }
+addEventListener('keydown', ev => {
+  if (!LS || !Z || Z.kind !== 'listen' || (ev.target.tagName === 'BUTTON' && ev.key === ' ')) return;
+  const f = { ' ': () => (LS.on ? lisPause() : lisPlay()), ArrowRight: () => lisMove(1), ArrowLeft: () => lisMove(-1), Escape: lisClose }[ev.key]; if (f && $('i-pp')) { ev.preventDefault(); f(); }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && LS && LS.on) lisWake(true); });
 
 // =====================================================================
 //  新しい版：開いたとき・アプリに戻ったときに確かめて、あれば自動で読み込み直す
@@ -1422,7 +1567,7 @@ async function upGo(manual) {   // 学習中・入力中はじゃませず、終
 // =====================================================================
 document.querySelectorAll('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.tab));
 addEventListener('hashchange', route);
-try { speechSynthesis.addEventListener('voiceschanged', () => { if (tab === 'settings' && !Z) renderSettings(); }); } catch (e) {}
+try { speechSynthesis.addEventListener('voiceschanged', () => { if (tab === 'settings' && !Z) renderSettings(); if (tab === 'learn' && learnSeg === 'lis' && !Z && document.activeElement === document.body) render(); }); } catch (e) {}
 // 日付が変わったら表示を更新
 let lastDay = today();
 setInterval(() => { if (today() !== lastDay) { lastDay = today(); if (!Z) render(); } }, 60000);
