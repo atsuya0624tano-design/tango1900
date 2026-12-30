@@ -40,6 +40,7 @@ def main():
     for w in open(f'{ROOT}/tools/words.txt', encoding='utf8').read().split():
         if w in have or w in out or len(w) < 2: continue
         c = [(s, e, j) for s, e, j, ng in idx.get(w, []) if ng <= (w in NG)] + [(s + 3, e, j) for f in forms(w) for s, e, j, ng in idx.get(f, []) if ng <= (w in NG)]
+        c = [x for x in c if not re.search(r'(?<!^)\b' + re.escape(w.capitalize()), x[1])]      # 人や場所の名前として使われている文は選ばない
         for s, e, j in sorted(c, key=lambda x: (x[0] + used[x[1]] * 3, x[1]))[:12]:
             if used[e] >= 3: continue
             if j not in ok:

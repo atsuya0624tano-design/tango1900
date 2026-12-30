@@ -872,7 +872,6 @@ boar|A few passengers went on board the plane.|数人の乗客が飛行機に乗
 boardwalk|The city is planning to extend the boardwalk.|市は遊歩道を拡張する計画だ。
 boast|If not a lie, close to a boast.|嘘ではないにしろ、ホラに近い。
 boat|I escaped from the sinking boat with difficulty.|私はやっとのことで沈んでいく船から脱出した。
-bob|Bob was looking for someone to talk with.|ボブは誰か話し相手を探していた。
 bodily|The father carried his son bodily from the room.|父親は息子の体をかついで部屋から運び出した。
 body|He has red spots all over his body.|赤いぶつぶつが体中にできています。
 bodybuilding|People who do bodybuilding are called bodybuilders.|ボディビルを行う人をボディビルダーと呼ぶ。
@@ -1533,7 +1532,6 @@ column|Add up this column of figures.|この数字の列を合計しなさい。
 columnist|The columnist raked up some old gossip.|そのコラムニストは古い醜聞を蒸し返した。
 coma|The patient is in a deep coma.|患者は深い昏睡状態にあります。
 comb|Comb your hair before you go out.|外出する前に髪を櫛でときなさい。
-combat|Combat soldiers during peaceful moments like to reminisce of their halcyon days.|戦闘に携わる兵士たちは戦闘が止んでいるときに好んで、平穏無事な時代を想い返す。
 combination|Don't you think that's a good combination?|いい取り合わせだと思わない？
 combustion|This is a building used for combustion testing.|これは燃焼試験用の建物です。
 come|Come and see me any time you like.|いつでも遊びにいらっしゃい。
@@ -1816,7 +1814,6 @@ counterpart|The Indonesian sentence is a perfect side by side translation of its
 countless|There are countless stars in the universe.|宇宙には無数の星がある。
 country|Have you ever been to a foreign country?|外国へ行ったことがありますか？
 countryside|They lived in the countryside during the war.|彼らは戦争中田舎に住んでいた。
-county|One of the areas most vulnerable to sandstorms was Dallam County.|ダラム郡は、砂嵐で最も大きな被害を受けやすい地域の一つでした。
 coup|The coup attempt was foiled at the last moment.|クーデター計画はぎりぎりのところで阻止されました。
 couple|I am taking a couple of days off.|私は２、３日仕事を休む。
 coupon|Sorry, ma'am, but this coupon is expired.|お客様、申し訳ございませんが、こちらのクーポンは有効期限が切れております。
@@ -2400,7 +2397,6 @@ downtime|The downtime is caused by a mechanical problem.|機械故障による�
 downtown|Are you sure you want to move downtown?|本当に都心に引っ越ししたいのか？
 downward|The hill slopes downward to the river.|丘は川のほうまで下り坂になっています。
 dozen|It's cheaper to order things by the dozen.|１ダースいくらで注文したほうが安い。
-draft|Draft beer tastes especially good on a hot day.|暑い日の生ビールの味はまた格別だ。
 drag|They dragged their boat onto the beach.|彼らは船を岸に引き上げた。
 dragon|The dragon is an imaginary creature.|竜は想像上の生物である。
 drain|The water will soon drain away.|水はすぐにはけるだろう。
@@ -2452,7 +2448,6 @@ duet|The sisters played a duet on the violin and piano.|その姉妹はヴァイ
 duke|The duke holds a lot of land.|その公爵はたくさんの土地を所有している。
 dull|The point of the pencil has become dull.|鉛筆の先が丸くなった。
 dumb|Helen Keller was blind, deaf and dumb.|ヘレン・ケラーは目と耳と口が不自由だった。
-dump|I got dumped by my girlfriend last night.|昨夜、彼女に振られた。
 duplicate|He had a duplicate key made from that one.|彼はその鍵で合鍵を作らせた。
 duplication|Edison invented a device for duplication.|エジソンは複写の装置を発明した。
 durability|This machine is inferior to that one in durability.|この機械は、耐久性であの機械に劣ります。
@@ -2470,7 +2465,6 @@ dwelling|He is always dwelling on the pleasures of the past.|彼はいつも過�
 dwindle|The town's population dwindled and dwindled.|町は人口がますます減っていった。
 dye|Tom wants to dye his hair pink.|トムって、髪の毛ピンクにしたいんだって。
 dyer|There is no wool so white that a dyer can't make it black.|染物屋が黒くできないほど白い羊毛はない。
-dynamic|Boston Dynamics created a robot that can even run.|ボストンダイナミクスは走ることさえ出来るロボットを造りましたよ。
 dynamics|Boston Dynamics created a robot that can even run.|ボストンダイナミクスは走ることさえ出来るロボットを造りましたよ。
 dynamite|Are you sure it's safe to move this dynamite?|本当に、このダイナマイト動かしても危なくない？
 each|Each programming language has its advantages and disadvantages.|どのプログラミング言語も一長一短だ。
@@ -2579,7 +2573,6 @@ eminent|He is eminent both as a teacher and writer.|彼は教師としても作�
 emission|His mobile phone produced radio emissions that interfered with other phones.|彼の携帯電話は他の電話を妨害する電波を出した。
 emit|There's a volcano emitting masses of smoke in Iceland.|アイスランドには大量の煙を吐き出している火山があります。
 emoji|I would never use an emoji in a business email.|ビジネスメールに絵文字を使うなんて絶対にしないよ。
-emotion|Emotion counts above vocabulary in verbal communication.|言葉による意思伝達では、語彙よりも感情の方が重要です。
 emotional|Human beings are emotional creatures, so to speak.|人間はいわば感情に左右される生き物である。
 emperor|The princess begged forgiveness from the emperor.|姫は帝に赦しを乞うた。
 emphasis|He put too much emphasis on the matter.|彼はその問題を強調しすぎた。
@@ -2642,7 +2635,6 @@ enter|He warned us not to enter the room.|彼は我々にその部屋に入る�
 enterprise|Building the steel factory was a great enterprise.|その製鉄工場を建てるのは非常に大変な事業だった。
 entertainer|He is not so much a teacher as an entertainer.|彼は教師というよりは芸人です。
 entertainment|There's no entertainment for young people around here.|ここいらの若者には娯楽がない。
-enthusiasm|Enthusiasm and shyness are important in a woman.|女性には、ノリと恥じらいが大切なのよ。
 enthusiast|He is much more of a golf enthusiast than I am.|彼は私よりずっとゴルフ狂だ。
 enthusiastic|George is very enthusiastic about his new job.|今度の新しい仕事にジョージはとても熱中している。
 enthusiastically|Our child enthusiastically set out today since we're going on a trip.|今日は遠足なので、うちの子は張り切って出かけた。
@@ -2754,7 +2746,6 @@ examiner|The applicant impressed the examiner favorably.|その志望者は試�
 example|You should set a good example to your children.|自分の子供の良き手本とならなきゃ駄目なんだよ。
 exceed|Don't exceed the speed limit.|制限スピードを超えるなよ。
 exceedingly|Rebecca gets up exceedingly early every day.|レベッカは毎日とても早起きします。
-excel|I have attached a Microsoft Excel file.|マイクロソフトエクセルのファイルを添付しました。
 excellence|We fully appreciate his excellence as a skier.|彼のスキーヤーとしての優秀性は十分に買っています。
 excellent|I consider him to be an excellent teacher.|私は彼を最高の先生だと思っている。
 except|Except for the storm, I would've arrived earlier.|嵐がこなければもっとはやく着いていただろう。
@@ -2877,7 +2868,6 @@ farmer|He bought eggs and milk from a farmer.|彼はある農夫から卵と牛�
 farmhouse|He lives in a farmhouse remote from the world.|彼は人里離れた農家に住んでいる。
 farmland|The basin of a river usually has rich farmland.|河川の盆地には普通肥沃な農地がある。
 fart|If you eat this you'll fart a lot.|これを食べたらおならがいっぱい出るよ。
-fascinate|Blood and violence fascinate them.|彼らは血と暴力に魅せられている。
 fascinating|It was a fascinating story, and he told it well.|興味をそそる話を、彼は上手に話しました。
 fascination|I can't run away from the fascination of music.|私は音楽の魅力から逃れることはできない。
 fascism|You can't equate nationalism with fascism.|ナショナリズムをファシズムと同一視してはいけない。
@@ -3385,7 +3375,6 @@ governmental|Prefectures are governmental divisions of France and Japan.|府県�
 governor|The governor was surprised by the commission's response.|知事は委員会の反応に驚いた。
 gown|The gown is made of silk.|そのガウンはシルクなんだよ。
 grab|You should grab your bag and hurry home.|ほら、かばん持って、早く家に帰りなよ。
-grace|Do you know if Grace is at home?|グレースが家にいるかどうか知っていますか。
 graceful|How can I say things to sound graceful?|どう言えば、おしとやかに聞こえる？
 gracefully|The dragonfly gracefully passed over the water.|ヤンマがすいすいと水の上を進んでいた。
 gracious|The queen was gracious enough to invite us.|女王は寛大にも我々を招待してくださった。
@@ -5021,7 +5010,6 @@ motorcycle|He really wants to buy a new motorcycle.|彼は新しい単車が買�
 motorist|Flashing lights transmit messages between ships and to motorists along city streets.|懐中電灯は、船舶同士とか、街の通りを走っている自動車に向けて合図を伝える。
 motorway|The police pursued the stolen vehicle along the motorway.|警察は盗難車を追って高速道路を走った。
 motto|You mustn't carelessly believe the maker's motto.|メーカーの謳い文句を迂闊に信じてはいけない。
-mount|He was the first man that climbed Mount Everest.|彼はエベレストに登った最初の人だった。
 mountain|I climbed this mountain the year before last.|私は一昨年この山に登りました。
 mountainous|Ethiopia is a very mountainous country.|エチオピアは山国です。
 mourn|Is it possible to send mourning clothes to the cleaner?|喪服をクリーニングに出せますか？
@@ -6230,7 +6218,6 @@ realistic|Are today's video game images this realistic?|今のゲームの映像
 reality|His dream has become a reality.|彼の夢は現実のものとなった。
 realization|None of these plans ever come anywhere near realization.|これらの計画のうちどれも実現しそうにもない。
 really|Are you really going to Boston next weekend?|次の週末は本当にボストンに行くの？
-realm|I'm Miles, Prince of the Furry Realm!|僕はケモナー界のプリンスマイルズだよ！
 reap|As a man sows, so he shall reap.|まいた種は自分で刈り取らなければならない。
 rear|Please move to the rear of the bus.|バスの後方へお詰め願います。
 reasonable|I wonder if the fees are reasonable.|手数料が妥当かどうかは疑問。
@@ -6912,7 +6899,6 @@ shroud|The origins of these people is shrouded in mystery.|この民族の起源
 shrug|She gave a shrug of the shoulders.|彼女は肩をすくめた。
 shudder|I shudder to think of it.|それを考えるとぞっとする。
 shuffle|Please shuffle the cards carefully.|トランプをよく切ってください。
-shun|Shun will take over my job while I'm away.|私が不在の間は俊が私の仕事を引き継ぎます。
 shut|Would you please shut up for a minute?|ちょっと黙っててもらえませんか？
 shutout|He had a shutout until the ninth inning.|彼は９回までシャットアウトに抑えた。
 shutter|I forgot to open the shutter.|シャッター開けるの忘れてた。
@@ -7429,7 +7415,6 @@ suck|He has a habit of sucking his pencil.|彼は鉛筆をなめるくせがあ�
 sucker|I'm a sucker for half-price sales.|半額セールに目がない。
 sudden|All of a sudden, a dog began barking.|突然犬が吠え出した。
 suddenly|An old man suddenly started talking to me.|老人が突然私に話しかけた。
-sue|Sue and I have always got on well.|スーと私はいつも仲良くやってきた。
 sufferer|They supplied the sufferers with food.|彼らは被災者に食糧を支給した。
 suffice|Suffice to say, Edna gets no work done.|言うまでもなく、エドナはなにもできない。
 sufficiently|Even a cheap thing is sufficiently adequate.|安物でも充分に満足です。

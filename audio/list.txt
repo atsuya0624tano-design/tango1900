@@ -15763,7 +15763,6 @@ t boar
 t boardwalk
 t boast
 t boat
-t bob
 t bodily
 t body
 t bodybuilding
@@ -16424,7 +16423,6 @@ t column
 t columnist
 t coma
 t comb
-t combat
 t combination
 t combustion
 t come
@@ -16707,7 +16705,6 @@ t counterpart
 t countless
 t country
 t countryside
-t county
 t coup
 t couple
 t coupon
@@ -17291,7 +17288,6 @@ t downtime
 t downtown
 t downward
 t dozen
-t draft
 t drag
 t dragon
 t drain
@@ -17343,7 +17339,6 @@ t duet
 t duke
 t dull
 t dumb
-t dump
 t duplicate
 t duplication
 t durability
@@ -17361,7 +17356,6 @@ t dwelling
 t dwindle
 t dye
 t dyer
-t dynamic
 t dynamics
 t dynamite
 t each
@@ -17470,7 +17464,6 @@ t eminent
 t emission
 t emit
 t emoji
-t emotion
 t emotional
 t emperor
 t emphasis
@@ -17533,7 +17526,6 @@ t enter
 t enterprise
 t entertainer
 t entertainment
-t enthusiasm
 t enthusiast
 t enthusiastic
 t enthusiastically
@@ -17645,7 +17637,6 @@ t examiner
 t example
 t exceed
 t exceedingly
-t excel
 t excellence
 t excellent
 t except
@@ -17768,7 +17759,6 @@ t farmer
 t farmhouse
 t farmland
 t fart
-t fascinate
 t fascinating
 t fascination
 t fascism
@@ -18276,7 +18266,6 @@ t governmental
 t governor
 t gown
 t grab
-t grace
 t graceful
 t gracefully
 t gracious
@@ -19912,7 +19901,6 @@ t motorcycle
 t motorist
 t motorway
 t motto
-t mount
 t mountain
 t mountainous
 t mourn
@@ -21121,7 +21109,6 @@ t realistic
 t reality
 t realization
 t really
-t realm
 t reap
 t rear
 t reasonable
@@ -21803,7 +21790,6 @@ t shroud
 t shrug
 t shudder
 t shuffle
-t shun
 t shut
 t shutout
 t shutter
@@ -22320,7 +22306,6 @@ t suck
 t sucker
 t sudden
 t suddenly
-t sue
 t sufferer
 t suffice
 t sufficiently
@@ -24415,7 +24400,6 @@ tj boar
 tj boardwalk
 tj boast
 tj boat
-tj bob
 tj bodily
 tj body
 tj bodybuilding
@@ -25076,7 +25060,6 @@ tj column
 tj columnist
 tj coma
 tj comb
-tj combat
 tj combination
 tj combustion
 tj come
@@ -25359,7 +25342,6 @@ tj counterpart
 tj countless
 tj country
 tj countryside
-tj county
 tj coup
 tj couple
 tj coupon
@@ -25943,7 +25925,6 @@ tj downtime
 tj downtown
 tj downward
 tj dozen
-tj draft
 tj drag
 tj dragon
 tj drain
@@ -25995,7 +25976,6 @@ tj duet
 tj duke
 tj dull
 tj dumb
-tj dump
 tj duplicate
 tj duplication
 tj durability
@@ -26013,7 +25993,6 @@ tj dwelling
 tj dwindle
 tj dye
 tj dyer
-tj dynamic
 tj dynamics
 tj dynamite
 tj each
@@ -26122,7 +26101,6 @@ tj eminent
 tj emission
 tj emit
 tj emoji
-tj emotion
 tj emotional
 tj emperor
 tj emphasis
@@ -26185,7 +26163,6 @@ tj enter
 tj enterprise
 tj entertainer
 tj entertainment
-tj enthusiasm
 tj enthusiast
 tj enthusiastic
 tj enthusiastically
@@ -26297,7 +26274,6 @@ tj examiner
 tj example
 tj exceed
 tj exceedingly
-tj excel
 tj excellence
 tj excellent
 tj except
@@ -26420,7 +26396,6 @@ tj farmer
 tj farmhouse
 tj farmland
 tj fart
-tj fascinate
 tj fascinating
 tj fascination
 tj fascism
@@ -26928,7 +26903,6 @@ tj governmental
 tj governor
 tj gown
 tj grab
-tj grace
 tj graceful
 tj gracefully
 tj gracious
@@ -28564,7 +28538,6 @@ tj motorcycle
 tj motorist
 tj motorway
 tj motto
-tj mount
 tj mountain
 tj mountainous
 tj mourn
@@ -29773,7 +29746,6 @@ tj realistic
 tj reality
 tj realization
 tj really
-tj realm
 tj reap
 tj rear
 tj reasonable
@@ -30455,7 +30427,6 @@ tj shroud
 tj shrug
 tj shudder
 tj shuffle
-tj shun
 tj shut
 tj shutout
 tj shutter
@@ -30972,7 +30943,6 @@ tj suck
 tj sucker
 tj sudden
 tj suddenly
-tj sue
 tj sufferer
 tj suffice
 tj sufficiently

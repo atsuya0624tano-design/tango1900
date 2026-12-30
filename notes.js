@@ -719,6 +719,75 @@ witness|名詞・動詞|（動詞）〜を目撃する／（名詞）証人|She 
 work|自動詞・他動詞|（薬や計画が）うまくいく・効く／（名詞）作品|This medicine works well for colds.|この薬はかぜによく効く。
 worth|be worth＋名詞・doing「〜の価値がある」|（名詞）価値|This book is worth reading.|この本は読む価値がある。
 yield|yield＋作物・結果|（yield to 〜）〜に屈する・道を譲る／（名詞）収穫高|He yielded to temptation.|彼は誘惑に負けた。
+# 例文だけの語
+virtual|||We held a virtual meeting online.|私たちはネットで仮想の会議を開いた。
+haven|||The island is a haven for wild birds.|その島は野鳥の保護区だ。
+correlation|||There is a correlation between sleep and grades.|睡眠と成績には相関がある。
+asteroid|||A small asteroid passed near the earth.|小さな小惑星が地球の近くを通り過ぎた。
+formation|||The birds flew in formation.|鳥たちは隊列を組んで飛んだ。
+neuron|||Each neuron sends signals to other cells.|それぞれの神経単位は、ほかの細胞に信号を送る。
+dementia|||My grandmother suffers from dementia.|私の祖母は認知症を患っている。
+obese|||Obese children often have health problems.|肥満した子どもは健康に問題をかかえることが多い。
+versus|||Tonight's game is Japan versus Brazil.|今夜の試合は日本対ブラジルだ。
+empathy|||A good nurse has empathy for patients.|よい看護師は患者に共感する。
+millennium|||The town was built over a millennium ago.|その町は千年以上前につくられた。
+microbe|||This microbe can break down plastic.|この微生物はプラスチックを分解できる。
+indigenous|||This plant is indigenous to Australia.|この植物はオーストラリア原産だ。
+aboriginal|||We learned about Aboriginal art in class.|私たちは授業でアボリジニの芸術について学んだ。
+nurture|||Good teachers nurture children's talents.|よい先生は子どもの才能をはぐくむ。
+cortex|||The brain's cortex controls language.|脳の皮質は言語をつかさどる。
+syndrome|||This syndrome is caused by stress.|この症候群はストレスによって起こる。
+debris|||They cleared the debris after the earthquake.|彼らは地震のあと、がれきを片づけた。
+prehistoric|||Prehistoric people painted animals on cave walls.|有史以前の人々は洞窟の壁に動物を描いた。
+mainstream|||His ideas became part of mainstream science.|彼の考えは科学の主流の一部になった。
+irrigation|||Irrigation turned the desert into farmland.|灌漑によって砂漠は農地に変わった。
+skull|||Scientists found an ancient human skull.|科学者たちは古代の人間の頭蓋骨を見つけた。
+portray|||The film portrays life in the 1950s.|その映画は1950年代の暮らしを描いている。
+navigate|||Sailors used the stars to navigate the sea.|船乗りたちは海を航行するのに星を使った。
+headline|||The headline caught my attention.|その見出しが私の注意を引いた。
+spatial|||Playing with blocks improves spatial ability.|積み木遊びは空間の能力を高める。
+populate|||The island is populated by about 300 people.|その島には約300人が住んでいる。
+sweatshop|||The shirts were made in a sweatshop.|そのシャツは搾取工場で作られた。
+placebo|||Half of the patients were given a placebo.|患者の半分は偽薬を与えられた。
+empirical|||There is no empirical evidence for this theory.|この理論には経験的な証拠がない。
+collaborate|||The two companies collaborated on the project.|その2つの会社は計画で協力した。
+inhibit|||This drug inhibits the growth of bacteria.|この薬は細菌の増加を抑制する。
+enlightenment|||Education brings enlightenment to society.|教育は社会に啓蒙をもたらす。
+autonomy|||The region demanded more autonomy.|その地域はさらなる自治を求めた。
+glossary|||There is a glossary at the back of the book.|本の後ろに用語集がある。
+sanitation|||Poor sanitation leads to disease.|衛生設備が悪いと病気につながる。
+longevity|||Exercise is one key to longevity.|運動は長寿のかぎの1つだ。
+thermal|||The town uses thermal energy from the ground.|その町は地面からの熱エネルギーを使っている。
+intact|||The old temple remained intact after the storm.|その古い寺は、嵐のあとも損なわれずに残った。
+embed|||A piece of glass was embedded in the wall.|ガラスの破片が壁に埋め込まれていた。
+metabolism|||Exercise speeds up your metabolism.|運動は代謝を活発にする。
+paralysis|||The accident caused paralysis in his legs.|その事故で彼の両足に麻痺が起きた。
+grid|||The storm damaged the power grid.|嵐が電力の供給網に被害を与えた。
+intrinsic|||Money has no intrinsic value.|お金に本質的な価値はない。
+ubiquitous|||Smartphones are ubiquitous today.|今日、スマートフォンは至る所にある。
+browse|||I like to browse in bookstores.|私は本屋で拾い読みするのが好きだ。
+offset|||The price rise was offset by higher wages.|値上がりは賃金の上昇で埋め合わされた。
+plight|||The film shows the plight of refugees.|その映画は難民の窮状を伝えている。
+fallacy|||It is a fallacy that money brings happiness.|お金が幸せをもたらすというのは誤った考えだ。
+archaeology|||She studies archaeology at university.|彼女は大学で考古学を学んでいる。
+subsidy|||Farmers receive a subsidy from the government.|農家は政府から補助金を受け取っている。
+harassment|||The company does not allow any harassment.|その会社はどんな嫌がらせも許さない。
+holistic|||The doctor takes a holistic approach to health.|その医師は健康に対して全体論の立場をとる。
+shun|||He shuns crowded places.|彼は人の多い場所を避ける。
+bob|||A small boat was bobbing on the waves.|小さな舟が波に上下に揺れていた。
+sue|||She sued the company for damages.|彼女は損害賠償を求めてその会社を訴えた。
+enthusiasm|||He spoke about music with great enthusiasm.|彼は音楽について、とても熱心に話した。
+dynamic|||The city is dynamic and full of energy.|その都市は活動的で、活気に満ちている。
+excel|||She excels at mathematics.|彼女は数学に秀でている。
+grace|||The dancer moved with grace.|その踊り手は優雅に動いた。
+mount|||Pressure is mounting on the government.|政府への圧力が高まっている。
+realm|||This idea belongs to the realm of science.|この考えは科学の領域に属する。
+county|||He grew up in a small county in the south.|彼は南部の小さな郡で育った。
+draft|||I wrote the first draft of my speech.|私はスピーチの最初の下書きを書いた。
+dump|||Do not dump garbage in the river.|川にごみを捨ててはいけない。
+fascinate|||The stars have always fascinated me.|星はいつも私を魅了してきた。
+combat|||The soldiers were trained for combat.|兵士たちは戦闘の訓練を受けた。
+emotion|||She could not hide her emotions.|彼女は感情を隠せなかった。
 `;
 window.NOTES = (() => {
   const o = {};
