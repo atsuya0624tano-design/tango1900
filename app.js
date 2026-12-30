@@ -74,6 +74,7 @@ function save() {
   S.t = Date.now(); let ok = true;
   try { localStorage.setItem(KEY, JSON.stringify(S)); savedAt = S.t; } catch (e) { ok = false; }
   if (kvOn) { clearTimeout(kvT); kvT = setTimeout(() => saveKv(ok), ok ? 400 : 0); }
+  syncSoon();
 }
 function saveKv(ok = true) {
   clearTimeout(kvT); if (!kvOn) return Promise.resolve();
@@ -90,10 +91,80 @@ async function startKv() {   // 起動時：2か所を比べて、足りない�
   if (on) ONLINE = { ...on, ...ONLINE };
   kvOn = true;
   if (IMPORTED && !wd) kv.set('words', IMPORTED).catch(() => {});
+  try { const [y, bs] = await Promise.all([kv.get('sync'), kv.get('syncBase')]); if (!SY && y) SY = JSON.parse(y); if (bs) syBase = JSON.parse(bs); if (SY && !bs) SY.rev = ''; if (SY) { syKeep(); if (tab === 'settings' && !Z) renderSettings(); syncNow(); } } catch (e) {}
   saveKv(); onlineSave();
   if (tab === 'book' && !Z && !bkQ) render();
   if (IMPORTED) askPersist();
 }
+// =====================================================================
+//  ID でそろえる（預ける・取り出す）。中身のやりとりは cloud.js
+// =====================================================================
+const IKEY = 'w1900-id-v1';
+// SY = { id, rev：最後にそろえた記録の版, wt：単語リストの版, wd：単語リストをこの端末で変えた, at：最後にそろえた時刻, gone }
+let SY = (() => { try { return JSON.parse(localStorage.getItem(IKEY) || 'null'); } catch (e) { return null; } })();
+let syBase = null, syBusy = false, syAgain = false, syT = 0, syFirst = 0, syMsg = '', syRun = Promise.resolve();
+const syKeep = () => { const j = SY ? JSON.stringify(SY) : null; try { j ? localStorage.setItem(IKEY, j) : localStorage.removeItem(IKEY); } catch (e) {} if (kvOn) (j ? kv.set('sync', j) : kv.del('sync')).catch(() => {}); };
+const syWords = () => { if (SY) { SY.wd = true; syKeep(); } };
+const sj = o => o && typeof o === 'object' ? Array.isArray(o) ? '[' + o.map(sj).join() + ']' : '{' + Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + sj(o[k])).join() + '}' : String(JSON.stringify(o));
+const same = (a, b) => sj(a) === sj(b);
+function syState() { const o = JSON.parse(JSON.stringify(S)); delete o.t; delete o.set.hq; delete o.set.voice; return o; }   // 音声の設定は端末ごと
+// 3つを比べて合わせる：b＝前にそろえた時、l＝この端末、c＝預けたデータ。片方だけ変わった所は変わったほう、両方なら合わせる
+function merge3(b, l, c, pref = 'l', key = '') {
+  if (same(l, c) || same(c, b)) return l; if (same(l, b)) return c;
+  const obj = x => x && typeof x === 'object' && !Array.isArray(x);
+  if (key === 'miss#') return Math.max(0, (l || 0) + (c || 0) - (b || 0));
+  if (obj(l) && obj(c) && key !== 'prog#') {
+    const o = {}, sub = key === 'prog' || key === 'miss' ? key + '#' : null;
+    for (const k of new Set([...Object.keys(c), ...Object.keys(l)])) { const v = merge3(obj(b) ? b[k] : undefined, l[k], c[k], pref, sub || k); if (v !== undefined) o[k] = v; }
+    return o;
+  }
+  if (key === 'weak') { const B = b || []; return [...new Set([...c, ...l])].filter(w => !(B.includes(w) && !(l.includes(w) && c.includes(w)))); }
+  if (Array.isArray(l) && Array.isArray(c) && l.concat(c).some(obj)) { const B = (b || []).map(sj), C = c.map(sj); return c.concat(l.filter(x => { const j = sj(x); return !B.includes(j) && !C.includes(j); })); }
+  return l === undefined ? c : c === undefined ? l : pref === 'c' ? c : l;
+}
+function syApply(m) {
+  S = fillState({ ...m, set: { ...m.set, hq: S.set.hq, voice: S.set.voice } }); save();
+  const a = document.activeElement; if (!Z && tab !== 'book' && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) { const y = scrollY; render(); scrollTo(0, y); }
+}
+function sySay(m) { syMsg = m; const el = $('y-msg'); if (el) el.textContent = m; }
+const syErr = e => ({ offline: 'つながりませんでした。次に開いたときにそろえます', busy: '預け先が混んでいます。あとで自動でもう一度そろえます', changed: 'ほかの端末が保存中です。すぐにもう一度そろえます', 'no-crypto': 'このブラウザでは使えません', 'old-browser': 'ブラウザが古いため取り出せません。新しくしてください' })[e && e.code] || 'そろえられませんでした。あとで自動でもう一度そろえます';
+function syncSoon() {   // 変えたあと少し待ってまとめて預ける（ずっと続くときも1分に1回）
+  if (!SY || !kvOn || SY.gone) return; const now = Date.now(); if (!syFirst) syFirst = now;
+  clearTimeout(syT); syT = setTimeout(() => syncNow(), Math.max(0, Math.min(4000, syFirst + 60000 - now)));
+}
+function syncNow(manual) {
+  if (!SY || (SY.gone && !manual)) return Promise.resolve();
+  if (syBusy) { syAgain = true; return syRun; }
+  clearTimeout(syT); syFirst = 0; syBusy = true; sySay('そろえています…');
+  return (syRun = syncOnce(manual).then(() => {
+    if (!SY) return; SY.at = Date.now(); delete SY.gone; syKeep(); sySay(''); const el = $('y-at'); if (el) el.textContent = hm(SY.at);
+  }, e => { if (e && e.code === 'gone') { SY.gone = true; syKeep(); sySay('預けたデータが見つかりません。「今すぐそろえる」で、この端末のデータをもう一度預けます'); return; } sySay(syErr(e)); if (e && e.code === 'changed') syAgain = true; })
+    .finally(() => { syBusy = false; if (syAgain) { syAgain = false; syncSoon(); } }));
+}
+async function syncOnce(manual, take) {   // take：この端末ではじめて取り出すとき
+  const id = SY.id, k = await window.CLOUD.open(id), h = await k.head(), stop = () => { if (!SY || SY.id !== id) throw new Error('stopped'); };
+  stop(); if (!h && SY.rev && !manual) throw Object.assign(new Error(), { code: 'gone' });
+  const nh = { v: 1, s: h && h.s, w: h && h.w }; let up = false, reload = false;
+  // 単語リスト
+  if (h && h.w && h.w.g !== SY.wt && (!SY.wd || take)) {
+    const w = await k.get('w', h.w); stop();
+    if (!same(w, IMPORTED)) { localStorage.setItem(WKEY, JSON.stringify(w)); await kv.set('words', w).catch(() => {}); reload = true; }
+    SY.wt = h.w.g; SY.wd = false;
+  } else if (IMPORTED && (SY.wd || !h || !h.w)) { nh.w = await k.put('w', IMPORTED, nh.w); stop(); SY.wt = nh.w.g; SY.wd = false; up = true; }
+  // 学習の記録
+  let now = null;
+  if (h && h.s && h.s.g !== SY.rev) {
+    const c = await k.get('s', h.s); stop();
+    const l = syState(), fresh = take && !Object.keys(l.prog).length && !Object.keys(l.log).length, m = fresh ? c : merge3(syBase, l, c, take ? 'c' : 'l');
+    if (!same(m, l)) syApply(m);
+    if (same(m, c)) { SY.rev = h.s.g; syBase = c; } else now = m;
+  } else { const l = syState(); if (!h || !h.s || !same(l, syBase)) now = l; }
+  if (now) { nh.s = await k.put('s', now, nh.s); stop(); up = true; }
+  if (up) { await k.setHead(nh); stop(); if (now) { SY.rev = nh.s.g; syBase = now; } }
+  await kv.set('syncBase', JSON.stringify(syBase)).catch(() => {}); syKeep();
+  if (reload) { await saveKv(); SY.at = Date.now(); syKeep(); setTimeout(() => location.reload(), 300); }
+}
+const hm = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 // ブラウザに「勝手に消さないで」と頼む（断られることもある）
 async function askPersist() { try { return (await navigator.storage.persisted()) || (await navigator.storage.persist()); } catch (e) { return null; } }
 const packAll = () => JSON.stringify({ app: 'tango1900', v: 2, at: today(), state: S, words: IMPORTED });
@@ -657,7 +728,7 @@ function renderHome() {
   const todayNew = r0 ? r0.nw : [], fin = r0 && r0.fin;
   el.innerHTML = `
   <h1>${esc(APP)}</h1>
-  ${IMPORTED ? '' : `<div class="group"><div class="card pad"><p style="margin:0 0 4px;font-weight:800">今はサンプルの${WORDS.length}語です</p><p class="sub" style="margin:0 0 12px">「設定 → 単語リスト」で自分のリストを読み込むと、全部の機能がそのまま使えます。</p><button class="btn pri" id="h-import">${ic('upload')}単語リストを読み込む</button></div></div>`}
+  ${IMPORTED ? '' : `<div class="group"><div class="card pad"><p style="margin:0 0 4px;font-weight:800">今はサンプルの${WORDS.length}語です</p><p class="sub" style="margin:0 0 12px">「設定 → 単語リスト」で自分のリストを読み込むと、全部の機能がそのまま使えます。</p><div class="flex"><button class="btn pri" id="h-import">${ic('upload')}単語リストを読み込む</button><button class="btn" id="h-id">IDで取り出す</button></div></div></div>`}
   <div class="hero">
     <div class="date">今日 ${dlabel(today())}${S.plan.test && PL.days > 0 ? `　テストまであと${PL.days}日` : ''}</div>
     <div class="count">
@@ -684,6 +755,7 @@ function renderHome() {
     <div class="card">${rc.length ? rc.map(i => `<div class="row"><span class="grow">${esc(logLine(i))}</span><span class="val small">${dlabel(i.d)}</span></div>`).join('') : '<div class="row sub">まだありません</div>'}</div>
   </div>`;
   $('h-go').onclick = () => startToday();
+  if ($('h-id')) $('h-id').onclick = () => { go('settings'); setTimeout(() => { const i = $('y-in') || $('y-now'); if (i) { i.scrollIntoView({ block: 'center' }); if (i.tagName === 'INPUT') i.focus(); } }, 50); };
   if ($('h-import')) $('h-import').onclick = () => { go('settings'); setTimeout(() => { const b = $('w-open'); if (b) { b.click(); $('w-box').scrollIntoView({ block: 'center' }); } }, 50); };
 }
 function emptyWords() {
@@ -876,6 +948,13 @@ function renderSettings() {
   const el = $('s-settings'), P = S.plan, PL = WORDS.length ? makePlan() : null;
   const vs = enVoices();
   el.innerHTML = `<h1>設定</h1>
+    <div class="group"><h2>ID（どの端末からでも取り出す）</h2><div class="card">
+      ${SY ? `<div class="pad"><div class="sub small">あなたのID</div><div class="myid" id="y-id">${esc(SY.id)}</div><div class="flex"><button class="btn sm pri" id="y-copy">${ic('copy')}コピー</button><button class="btn sm" id="y-now">今すぐそろえる</button></div><p class="sub small" style="margin:12px 0 0">自動でそろえています（最後 <span id="y-at">${SY.at ? hm(SY.at) : 'まだ'}</span>）</p><p class="small warn" id="y-msg" role="status" style="margin:4px 0 0">${esc(syMsg)}</p></div>
+      <div class="row"><div class="grow">この端末からIDを外す<div class="sub small">預けたデータと、この端末のデータは残ります</div></div><button class="btn sm" id="y-off">外す</button></div>
+      <div class="row"><div class="grow warn">預けたデータを消す<div class="sub small">この端末のデータは残ります</div></div><button class="btn sm bad" id="y-del">消す</button></div>`
+      : `<div class="row"><div class="grow">はじめて使う<div class="sub small">IDを作って、この端末のデータを預けます</div></div><button class="btn sm pri" id="y-new">IDを作る</button></div>
+      <div class="pad" style="border-top:1px solid var(--sep)"><label class="field" for="y-in">もうIDがある（ほかの端末で作った）</label><div class="flex" style="margin-top:4px"><input id="y-in" placeholder="XXXX-XXXX-XXXX-XXXX" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" style="flex:1 1 250px;font-weight:800"><button class="btn sm" id="y-get" style="min-height:44px">取り出す</button></div><p class="small warn" id="y-msg" role="status" style="margin:8px 0 0">${esc(syMsg)}</p></div>`}
+    </div><div class="foot">${SY ? 'ほかの端末で「設定 → ID」を開き、このIDを入れると、単語リスト・記録・苦手が出てきます。IDを知っている人はだれでも見たり変えたりできるので、人に教えないでください。なくすと取り出せないので、スクショかメモを残してください。' : '単語リスト・記録・苦手・設定を、IDひとつでどの端末からでも取り出せます。'}データは暗号にしてから、外部の無料サービス（MantleDB）に預けます。</div></div>
     <div class="group"><h2>テストとプラン</h2><div class="card">
       <div class="row"><label for="p-test">テストの日</label><input id="p-test" type="date" value="${esc(P.test)}"></div>
       <div class="row"><label>範囲</label><input id="p-a" type="number" inputmode="numeric" value="${P.from}" aria-label="範囲のはじめ"><span class="sub">〜</span><input id="p-b" type="number" inputmode="numeric" value="${P.to}" aria-label="範囲のおわり"></div>
@@ -904,7 +983,7 @@ function renderSettings() {
       <div class="row"><div class="grow">全部の単語を高品質の声にする<div class="sub small" id="hq-status">${hqStatusText()}</div></div><button class="btn sm pri" id="hq-go" ${HQ.state === 'loading' ? 'disabled' : ''}>${HQ.state === 'ready' ? '使えます' : 'ダウンロード（約90MB）'}</button></div>
       <div class="row"><div class="grow">全部の単語の音声を先に作る<div class="sub small" id="hq-bulk">オフラインでも鳴るように、端末に保存しておきます</div></div><button class="btn sm" id="hq-all" ${HQ.state === 'ready' ? '' : 'disabled'}>${HQ.bulk ? 'とめる' : '作る'}</button></div>
     </div><div class="foot">苦手単語とその例文は、前もって録音した声で読みます。ほかの単語と例文は、ダウンロードした高品質の声をこの端末の中で動かして作ります（最初の1回だけダウンロード。Wi-Fiがおすすめ）。準備ができるまでは端末の英語の声で読みます。</div></div>
-    <div class="group"><h2>保存</h2><div class="card">
+    <div class="group"><h2>この端末への保存</h2><div class="card">
       <div class="row"><div class="grow">この端末に自動で保存<div class="sub small" id="d-when"></div></div><span class="ok">${ic('circle-check')}</span></div>
       <div class="row"><div class="grow">消えにくくする<div class="sub small" id="d-pmsg">確認しています…</div></div><button class="btn sm hide" id="d-persist">オンにする</button></div>
       <div class="row"><div class="grow">バックアップを保存<div class="sub small">単語リスト・記録・苦手・設定を1つのファイルにします</div></div><button class="btn sm" id="d-exp">${ic('download')}保存</button></div>
@@ -950,14 +1029,34 @@ function renderSettings() {
     const ns = new Set(got.map(r => r[0])), max = Math.max(...ns), miss = []; for (let i = 1; i <= max; i++) if (!ns.has(i)) miss.push(i);
     $('w-msg').textContent = `${got.length}語を読み込みました${miss.length ? `（抜けている番号：${miss.slice(0, 5).join(', ')}${miss.length > 5 ? ' ほか' + (miss.length - 5) + '個' : ''}）` : ''}。画面を読み込み直します…`;
     S.plan.from = Math.min(...ns); S.plan.to = max; S.rng.learn = [S.plan.from, Math.min(max, S.plan.from + 99)]; S.rng.test = [...S.rng.learn]; save();
-    askPersist(); Promise.race([Promise.allSettled([kv.set('words', got), saveKv()]), new Promise(r => setTimeout(r, 2000))]).then(() => setTimeout(() => { location.hash = 'home'; location.reload(); }, 900));
+    syWords(); askPersist(); Promise.race([Promise.allSettled([kv.set('words', got), saveKv()]), new Promise(r => setTimeout(r, 2000))]).then(() => setTimeout(() => { location.hash = 'home'; location.reload(); }, 900));
   };
   const box = $('d-box');
-  const hm = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
   $('d-when').textContent = `${IMPORTED ? `単語リスト${WORDS.length}語と学習の記録` : '学習の記録'}${savedAt || S.t ? `（最後の保存 ${hm(savedAt || S.t)}）` : ''}`;
   const pmsg = (on, asked) => { if (!$('d-pmsg')) return; $('d-pmsg').textContent = on ? 'オンになっています' : on === null ? 'このブラウザでは設定できません。ときどきバックアップを保存してください' : asked ? 'ブラウザに断られました。ホーム画面に追加して使うと、オンにできることがあります' : 'ブラウザが古いデータを片づけるときに、消されにくくします'; $('d-persist').classList.toggle('hide', on !== false); };
   (navigator.storage && navigator.storage.persisted ? navigator.storage.persisted() : Promise.resolve(null)).then(v => pmsg(v), () => pmsg(null));
   $('d-persist').onclick = () => askPersist().then(v => pmsg(v, true));
+  if (SY) {
+    $('y-copy').onclick = () => { const pick = () => { const r = document.createRange(); r.selectNodeContents($('y-id')); const g = getSelection(); g.removeAllRanges(); g.addRange(r); toast('選択したので、コピーしてください'); }; navigator.clipboard ? navigator.clipboard.writeText(SY.id).then(() => toast('IDをコピーしました'), pick) : pick(); };
+    $('y-now').onclick = () => { const b = $('y-now'); b.disabled = true; syncNow(true).then(() => { if ($('y-now')) $('y-now').disabled = false; if (!syMsg) toast('そろえました'); }); };
+    $('y-off').onclick = () => { const b = $('y-off'); if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'もう一度押す'; toast('IDをメモしましたか？ なくすと取り出せません'); return; } SY = null; syBase = null; syMsg = ''; syKeep(); render(); toast('この端末からIDを外しました'); };
+    $('y-del').onclick = async () => { const b = $('y-del'); if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'もう一度押すと消えます'; return; } b.disabled = true; const id = SY.id; try { SY.gone = true; await syRun; await (await window.CLOUD.open(id)).wipe(); SY = null; syBase = null; syMsg = ''; syKeep(); render(); toast('預けたデータを消しました'); } catch (e) { delete SY.gone; b.disabled = false; sySay('消せませんでした。ネットにつながっているか確かめてください'); } };
+  } else {
+    $('y-new').onclick = async () => {
+      const b = $('y-new'); b.disabled = true; b.textContent = '預けています…'; syMsg = '';
+      try { SY = { id: window.CLOUD.newId(), rev: '', wt: '' }; syBase = null; syBusy = true; await syncOnce(true); SY.at = Date.now(); syKeep(); render(); toast('IDを作りました'); }
+      catch (e) { SY = null; syKeep(); syMsg = e && e.code === 'offline' ? 'つながりませんでした。ネットを確かめて、もう一度押してください' : syErr(e); render(); } finally { syBusy = false; }
+    };
+    const get = async () => {
+      const v = $('y-in').value, b = $('y-get'); if (!window.CLOUD.valid(v)) return sySay('IDは英数字16文字です。もう一度確かめてください');
+      b.disabled = true; sySay('探しています…');
+      try {
+        const id = window.CLOUD.show(v); if (!(await (await window.CLOUD.open(id)).head())) { b.disabled = false; return sySay('このIDのデータが見つかりません。文字を確かめてください'); }
+        SY = { id, rev: '', wt: '' }; syBase = null; syBusy = true; await syncOnce(true, true); SY.at = Date.now(); syMsg = ''; syKeep(); toast('取り出しました'); if (!Z) render();
+      } catch (e) { SY = null; syKeep(); b.disabled = false; sySay(e && e.code === 'offline' ? 'つながりませんでした。ネットを確かめてください' : syErr(e)); } finally { syBusy = false; }
+    };
+    $('y-get').onclick = get; $('y-in').onkeydown = ev => { if (ev.key === 'Enter' && !ev.isComposing) get(); };
+  }
   $('d-exp').onclick = async () => {
     const name = `tango1900-backup-${today()}.json`, file = new File([packAll()], name, { type: 'application/json' });
     try { if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) return await navigator.share({ files: [file] }); } catch (e) { if (e && e.name === 'AbortError') return; }
@@ -971,11 +1070,11 @@ function renderSettings() {
     try { if (r.words) localStorage.setItem(WKEY, JSON.stringify(r.words)); localStorage.setItem(KEY, js); } catch (e) { return toast('保存できませんでした（ブラウザの保存領域が足りません）'); }
     S = fillState(JSON.parse(js)); clearTimeout(kvT); kvOn = false;
     try { if (r.words) await kv.set('words', r.words); await kv.set('state', js); } catch (e) {}
-    toast(r.words ? `単語リスト${r.words.length}語と記録を戻しました` : '記録を戻しました'); setTimeout(() => { location.hash = 'home'; location.reload(); }, 900);
+    if (r.words) syWords(); toast(r.words ? `単語リスト${r.words.length}語と記録を戻しました` : '記録を戻しました'); setTimeout(() => { location.hash = 'home'; location.reload(); }, 900);
   };
   $('d-pick').onchange = () => { const f = $('d-pick').files[0]; if (f) f.text().then(back); };
   $('d-load').onclick = () => back($('d-text').value);
-  $('d-reset').onclick = () => { const b = $('d-reset'); if (b.dataset.sure) { S = DEF(); save(); toast('学習データを消しました'); render(); } else { b.dataset.sure = '1'; b.textContent = 'もう一度押すと消えます'; } };
+  $('d-reset').onclick = () => { const b = $('d-reset'); if (b.dataset.sure) { S = DEF(); save(); toast('学習データを消しました'); render(); } else { b.dataset.sure = '1'; b.textContent = 'もう一度押すと消えます'; if (SY) toast('IDでそろえているので、ほかの端末の記録も消えます'); } };
 }
 
 // =====================================================================
@@ -1224,6 +1323,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && to
 if (S.set.hq) hqStart();
 route();
 startKv();
-for (const ev of ['pagehide', 'visibilitychange']) addEventListener(ev, () => { if (ev === 'pagehide' || document.hidden) saveKv(); });
+for (const ev of ['pagehide', 'visibilitychange']) addEventListener(ev, () => { if (ev === 'pagehide' || document.hidden) { saveKv(); if (syFirst) syncNow(); } else if (SY && kvOn && Date.now() - (SY.at || 0) > 20000) syncNow(); });
+addEventListener('online', () => { if (SY && kvOn) syncNow(); });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

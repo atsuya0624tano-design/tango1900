@@ -239,3 +239,6 @@ textarea{width:100%;font-size:14px;font-family:ui-monospace,Menlo,monospace}
 .bk-list b{display:block;font-weight:800;line-height:22px}
 .bk-list .grow span{display:block;color:var(--sub);font-size:14px;line-height:20px;font-weight:600}
 .bk-none{padding:24px 16px;text-align:center}
+
+/* ID の表示 */
+.myid{font:800 22px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.02em;margin:4px 0 12px;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}
