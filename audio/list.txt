@@ -3460,6 +3460,7 @@ w dirty
 w dis
 w disability
 w disable
+w disabled
 w disadvantage
 w disagree
 w disagreement
@@ -5291,6 +5292,7 @@ w great
 w greatly
 w greatness
 w gree
+w greed
 w greedy
 w greek
 w greeks
@@ -6040,6 +6042,7 @@ w incision
 w incite
 w inclination
 w incline
+w inclined
 w include
 w inclusion
 w inclusive
