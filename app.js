@@ -607,7 +607,15 @@ function render() {
 //  単語帳（1語1ページ。横にめくる・検索・一覧）
 // =====================================================================
 const NOTES = window.NOTES || {};
-let bkQ = '', bkList = false, bkI = -1, bkT = 0, bkS = 0;
+let bkQ = '', bkList = false, bkI = -1, bkT = 0, bkS = 0, bkV = 0, bkGo = false;
+// ページが変わったら、その単語を自動で読む（続けてめくっている間は待つ）。次の単語の音も先に用意する
+function bookSay(i) {
+  clearTimeout(bkV); stopAudio();
+  bkV = setTimeout(() => {
+    if (tab !== 'book' || Z || bkI !== i || !WORDS[i]) return; autoSay(WORDS[i].w);
+    for (const e of [WORDS[i + 1], WORDS[i + 2], WORDS[i - 1]]) if (e) { const r = recSrc(e.w); if (r) getBlob(r).catch(() => {}); else hqPrefetch([e.w]); }
+  }, 220);
+}
 const bkMean = m => String(m).replace(/(^|[；;，,]\s*)(?=[をにとへ](?!おい|じ込)[^；;，,])/g, '$1〜');
 const bkHl = (w, t) => {
   const b = w.replace(/[^A-Za-z]/g, ''); if (!b || /\s/.test(w)) return esc(t);
@@ -629,16 +637,39 @@ function bookPage(e) {
   const k = lc(e.w), x = EX[k], nt = NOTES[k] || {}, on = ONLINE[k], et = ONLINE['@' + k];
   const own = x && x.ex && x.ex[0] ? x.ex[0] : nt.en ? { en: nt.en, ja: nt.ja } : null, ex = own || (on && on.ex && on.ex[0]) || null;
   const use = [x && x.use, nt.use].filter(Boolean).join(' '), au = use ? '' : autoUse(e), wk = isWeak(e.w);
-  return `<header><span class="no">No.${e.n}</span>${lvChip(e)}<span class="grow"></span>
+  const off = navigator.onLine === false;
+  return `<header><div class="ttl"><div class="no">No.${e.n}${lvChip(e)}</div><h2 class="${e.w.length > 11 ? 'long' : ''}">${esc(e.w)}</h2></div>
       <button class="icon-btn plain" data-weak aria-pressed="${wk}" aria-label="${wk ? '苦手から外す' : '苦手に入れる'}">${ic(wk ? 'bookmark-check' : 'bookmark-plus')}</button>
       <button class="icon-btn" data-say="${esc(e.w)}" aria-label="発音を聞く">${ic('volume-2')}</button></header>
-    <h2>${esc(e.w)}</h2>
-    <p class="mean">${esc(bkMean(e.m))}</p>
-    ${nt.rare ? `<div class="rare"><h3>点差がつく意味</h3><ul>${nt.rare.split('／').map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
-    <section>${etymHTML(e, et && et.et, et ? 'ok' : navigator.onLine === false ? 'off' : 'wait')}</section>
-    <section><h3>例文</h3>${ex ? `<div class="en">${bkHl(e.w, ex.en)}<button class="icon-btn plain" data-say="${esc(ex.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(ex.ja)}</p>${own ? '' : '<p class="sub small src">例文：<a href="https://tatoeba.org" target="_blank" rel="noopener">Tatoeba</a>（CC BY 2.0 FR）</p>'}`
-      : `<p class="sub">${on && on.ex ? 'この単語の例文は見つかりませんでした。' : navigator.onLine === false || (on && !on.ex) ? '例文を取得できませんでした（ネットにつながっていないかもしれません）。' : '例文を探しています…'}</p>`}</section>
-    ${use || au ? `<section><h3>使い方</h3><p class="use">${esc(use || au)}</p>${au ? '<p class="sub small src">意味の形から自動で出した目安です</p>' : ''}</section>` : ''}`;
+    <div class="bk-body">
+      <div class="bk-2"><div class="mean">${bkMean(e.m).split(/[；;]/).map(t => t.trim()).filter(Boolean).map(t => `<p>${esc(t)}</p>`).join('')}</div>
+        ${use || au ? `<div class="use"><h3>使い方${au ? '（目安）' : ''}</h3>${(use || au).split(/(?<=。)/).map(t => t.trim()).filter(Boolean).map(t => `<p>${bkEn(t)}</p>`).join('')}</div>` : ''}</div>
+      ${nt.rare ? `<div class="rare"><h3>点差がつく意味</h3><ul>${nt.rare.split('／').map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+      ${bookEtym(e, et && et.et, et ? 'ok' : off ? 'off' : 'wait')}
+      <section class="exm"><h3>例文${ex && !own ? '<span class="src">（<a href="https://tatoeba.org" target="_blank" rel="noopener">Tatoeba</a> CC BY 2.0 FR）</span>' : ''}</h3>${ex ? `<div class="exl"><div><p class="en">${bkHl(e.w, ex.en)}</p><p class="ja">${esc(ex.ja)}</p></div><button class="icon-btn plain" data-say="${esc(ex.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div>`
+      : `<p class="sub small">${on && on.ex ? 'この単語の例文は見つかりませんでした。' : off || (on && !on.ex) ? '例文を取得できませんでした（ネットにつながっていないかもしれません）。' : '例文を探しています…'}</p>`}</section>
+    </div>`;
+}
+// 使い方の中の英語の形（advise A to do など）を太くして、目に入りやすくする
+const bkEn = t => esc(t).replace(/[A-Za-z][A-Za-z'’ \-\/()&#;0-9]*[A-Za-z)]|[A-Za-z]/g, m => `<b>${m}</b>`);
+// 語源を短くまとめた形（部品 → 組み合わさった意味 → 今の意味 を1つの流れで）
+function bookEtym(e, et, state) {
+  const chip = p => `<span class="pt"><b>${esc(p.a)}</b>${p.m ? esc(p.m.replace(/（[^）]*詞）/g, '')) : ''}</span>`;
+  const box = (parts, steps, note = '') => `<section class="ety"><h3>語源と成り立ち${note}</h3>${parts ? `<p class="pts">${parts.map((p, i) => i ? `<span class="pw"><i>＋</i>${chip(p)}</span>` : chip(p)).join('')}</p>` : ''}${steps.join('→').split('／').map(l => l.split('→').filter(Boolean)).map(l => `<p class="stp">${l.map((t, i) => i === l.length - 1 ? `<b>${esc(t)}</b>` : esc(t)).join('<i>→</i>')}</p>`).join('')}</section>`;
+  const o = originOf(e.w), short = bkMean(e.m).split(/[；;]/).slice(0, 2).join('・');
+  if (o) return box([...o.add.filter(x => x.a.endsWith('-')), ...o.parts, ...o.add.filter(x => !x.a.endsWith('-'))], o.add.length ? [...o.steps.slice(0, -1), `${o.steps[o.steps.length - 1]}（${o.base}）`, short] : o.steps);
+  const wk = et && et.parts && et.parts.length ? et.parts.map(p => ({ a: p.a, m: partMeaning(p.a) || p.g })) : null;
+  const parts = wk && wk.every(p => p.m) ? wk : guessParts(e.w);
+  if (parts && parts.length > 1 && parts.every(p => p.m)) return box(parts, [short], '（目安）');
+  const c = et && et.chain && et.chain[et.chain.length - 1];
+  if (c) return box(null, [`${LANGJA[c.lang] || c.lang}の ${c.w}${c.g ? `（${c.g}）` : ''}`, short], `<span class="src">（<a href="https://en.wiktionary.org/wiki/${encodeURIComponent(e.w)}" target="_blank" rel="noopener">Wiktionary</a> CC BY-SA）</span>`);
+  return state === 'wait' ? '<section class="ety"><h3>語源と成り立ち</h3><p class="sub small">調べています…</p></section>' : '';
+}
+// 1ページに全部収まるように、入りきらない単語だけ中身を少しずつ小さくする
+const BKFIT = [1, .96, .92, .88, .84, .8];
+function bookFit(pg) {
+  const b = pg.querySelector('.bk-body'); if (!b || !pg.clientHeight) return;
+  for (const k of pg.clientHeight >= 600 ? [1.1, 1.05, ...BKFIT] : BKFIT) { b.style.zoom = k; if (pg.scrollHeight <= pg.clientHeight + 1) break; }
 }
 function bookFind(q) {
   q = q.normalize('NFKC').trim().toLowerCase(); if (!q) return WORDS;
@@ -661,7 +692,7 @@ function renderBook() {
     ${IMPORTED ? '' : '<p class="sub small bk-note">今はサンプルの単語です。<a href="#settings">設定で単語リストを読み込む</a></p>'}
     <div class="bk-list hide" id="bk-list"></div>
     <div class="bk-pages" id="bk-pages" tabindex="0" aria-label="単語のページ。左右にめくれます">${WORDS.map((e, i) => `<article class="info bk-page" data-i="${i}" aria-label="No.${e.n} ${esc(e.w)}"></article>`).join('')}</div>
-    <div class="bk-nav" id="bk-nav"><button class="icon-btn" id="bk-prev" aria-label="前の単語">${ic('arrow-left')}</button><span id="bk-pos" aria-live="polite"></span><button class="icon-btn" id="bk-next" aria-label="次の単語">${ic('arrow-right')}</button></div>`;
+    <div class="bk-nav" id="bk-nav"><button class="icon-btn" id="bk-prev" aria-label="前の単語">${ic('arrow-left')}</button><span id="bk-pos"></span><button class="icon-btn" id="bk-next" aria-label="次の単語">${ic('arrow-right')}</button></div>`;
   const pages = $('bk-pages'), list = $('bk-list'), P = pages.children;
   const step = () => (P.length > 1 ? P[1].getBoundingClientRect().left - P[0].getBoundingClientRect().left : 1) || 1;
   const wire = pg => {
@@ -669,7 +700,7 @@ function renderBook() {
     pg.querySelectorAll('[data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
     pg.querySelector('[data-weak]').onclick = () => { if (isWeak(e.w)) { delWeak(e.w); toast('苦手から外しました'); } else { addWeak(e.w); toast('苦手に入れました'); } const t = pg.scrollTop; fill(pg, true); pg.scrollTop = t; };
   };
-  const fill = (pg, force) => { if (!pg || (pg.firstChild && !force)) return; pg.innerHTML = bookPage(WORDS[+pg.dataset.i]); wire(pg); };
+  const fill = (pg, force) => { if (!pg || (pg.firstChild && !force)) return; pg.innerHTML = bookPage(WORDS[+pg.dataset.i]); wire(pg); bookFit(pg); };
   const show = i => {   // 今のページと前後だけ中身を入れる
     i = Math.max(0, Math.min(P.length - 1, i));
     const r = Math.ceil(pages.clientWidth / step() / 2) + 1;
@@ -677,7 +708,8 @@ function renderBook() {
     if (i === bkI) return;
     for (const pg of [...pages.querySelectorAll('.bk-page:not(:empty)')]) if (Math.abs(+pg.dataset.i - i) > r + 4) pg.replaceChildren();
     if (bkI >= 0 && P[bkI]) P[bkI].scrollTop = 0;
-    bkI = i; const e = WORDS[i];
+    const moved = bkI >= 0 || bkGo; bkGo = false; bkI = i; const e = WORDS[i];
+    if (moved) bookSay(i);
     $('bk-pos').textContent = `${i + 1} / ${WORDS.length}`; $('bk-prev').disabled = !i; $('bk-next').disabled = i === P.length - 1;
     clearTimeout(bkT); bkT = setTimeout(() => { S.book = e.n; save(); online(i); }, 400);
   };
@@ -692,12 +724,12 @@ function renderBook() {
     list.classList.toggle('hide', !l); pages.classList.toggle('hide', l); $('bk-nav').classList.toggle('hide', l);
     $('bk-x').classList.toggle('hide', !bkQ);
     $('bk-mode').innerHTML = bkList ? ic('book-open') + 'めくる' : ic('list') + '一覧';
-    if (!l) { const n = bkI; bkI = -1; jump(n); return; }
+    if (!l) { const n = bkI; bkI = -1; jump(n); for (const pg of pages.querySelectorAll('.bk-page:not(:empty)')) bookFit(pg); return; }
     const hit = bookFind(bkQ);
     list.innerHTML = hit.length ? `<p class="sub small cnt">${bkQ.trim() ? `${hit.length}語見つかりました` : `全部で${hit.length}語`}</p><div class="card">${hit.map(e => `<button class="row" data-n="${e.n}"><span class="no">${e.n}</span>${lvDot(e)}<span class="grow"><b>${esc(e.w)}</b><span>${esc(bkMean(e.m))}</span></span></button>`).join('')}</div>` : `<p class="sub bk-none">「${esc(bkQ.trim())}」に合う単語はありません。つづりか番号で探してみてください。</p>`;
     if (!bkQ.trim() && bkI > 0) { const b = list.querySelector(`[data-n="${WORDS[bkI].n}"]`); if (b) b.scrollIntoView({ block: 'center' }); } else list.scrollTop = 0;
   };
-  const open = n => { bkI = Math.max(0, WORDS.findIndex(e => e.n === n)); bkQ = ''; bkList = false; $('bk-q').value = ''; $('bk-q').blur(); view(); };
+  const open = n => { bkGo = true; bkI = Math.max(0, WORDS.findIndex(e => e.n === n)); bkQ = ''; bkList = false; $('bk-q').value = ''; $('bk-q').blur(); view(); };
   list.onclick = ev => { const b = ev.target.closest('[data-n]'); if (b) open(+b.dataset.n); };
   $('bk-q').oninput = () => { bkQ = $('bk-q').value; view(); };
   $('bk-q').onkeydown = ev => { if (ev.key === 'Enter' && !ev.isComposing && bkQ.trim()) { const h = bookFind(bkQ); if (h.length) open(h[0].n); } else if (ev.key === 'Escape') { bkQ = ''; $('bk-q').value = ''; view(); } };
@@ -709,7 +741,7 @@ function renderBook() {
   if (bkI < 0 || bkI >= WORDS.length) bkI = Math.max(0, WORDS.findIndex(e => e.n === S.book));
   view();
 }
-addEventListener('resize', () => { if (tab !== 'book' || Z) return; const p = $('bk-pages'); if (p && !p.classList.contains('hide') && p.children.length > 1) p.scrollLeft = bkI * (p.children[1].getBoundingClientRect().left - p.children[0].getBoundingClientRect().left); });
+addEventListener('resize', () => { if (tab !== 'book' || Z) return; const p = $('bk-pages'); if (p && !p.classList.contains('hide') && p.children.length > 1) { p.scrollLeft = bkI * (p.children[1].getBoundingClientRect().left - p.children[0].getBoundingClientRect().left); for (const pg of p.querySelectorAll('.bk-page:not(:empty)')) bookFit(pg); } });
 addEventListener('keydown', ev => {
   if (tab !== 'book' || Z || /^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) return;
   const b = ev.key === 'ArrowRight' ? $('bk-next') : ev.key === 'ArrowLeft' ? $('bk-prev') : null;
