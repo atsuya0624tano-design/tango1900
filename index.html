@@ -15,7 +15,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="app.css?v=__V__">
+<script>window.APP_VER="__V__"</script>
 </head>
 <body>
 <main>
@@ -38,16 +39,16 @@
 
 <div class="session hide" id="session" role="dialog" aria-modal="true" aria-label="学習"></div>
 
-<script src="icons.js"></script>
-<script src="words.js"></script>
-<script src="examples.js"></script>
-<script src="etym.js"></script>
-<script src="origins.js"></script>
-<script src="notes.js"></script>
-<script src="cloud.js"></script>
+<script src="icons.js?v=__V__"></script>
+<script src="words.js?v=__V__"></script>
+<script src="examples.js?v=__V__"></script>
+<script src="etym.js?v=__V__"></script>
+<script src="origins.js?v=__V__"></script>
+<script src="notes.js?v=__V__"></script>
+<script src="cloud.js?v=__V__"></script>
 <script>
 {const m={home:'house',learn:'graduation-cap',book:'book-open',weak:'bookmark',stats:'chart-column',settings:'settings'};for(const k in m){const el=document.getElementById('ti-'+k);if(el)el.outerHTML=window.icon(m[k])}}
 </script>
-<script src="app.js"></script>
+<script src="app.js?v=__V__"></script>
 </body>
 </html>

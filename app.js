@@ -1038,7 +1038,8 @@ function renderSettings() {
       <li>毎日ホームの「今日の分をはじめる」を押す（復習 → 新しい単語の順）</li>
       <li>紙で勉強した日は「学習 → 記録する」で範囲と結果を入れる</li>
       <li>間違えた単語は「苦手」にたまるので、「苦手だけテスト」で仕上げる</li>
-    </ol><p class="sub small" style="margin:12px 0 0">キーボード：Enter で答え合わせ・次へ、← → で前後、Space で発音、Esc でやめる。スマホは「見る」の画面を左右にスワイプ。</p></div></div>`;
+    </ol><p class="sub small" style="margin:12px 0 0">キーボード：Enter で答え合わせ・次へ、← → で前後、Space で発音、Esc でやめる。スマホは「見る」の画面を左右にスワイプ。</p></div></div>
+    <div class="group"><h2>アプリ</h2><div class="card"><div class="row"><div class="grow">${esc(verLabel(VER))}<div class="sub small" id="u-msg">新しい版が出ると、開いたときに自動で切りかわります</div></div><button class="btn sm" id="u-go">確かめる</button></div></div></div>`;
   $('v-sel').value = S.set.voice; if ($('v-sel').value !== S.set.voice) $('v-sel').value = 'rec';
   const P2 = () => { const [a, b] = readRange('p-a', 'p-b'); S.plan = { test: $('p-test').value, from: a, to: b, daily: Math.max(0, num('p-d', 0)), final: +$('p-f').value }; save(); render(); };
   ['p-test', 'p-a', 'p-b', 'p-d', 'p-f'].forEach(id => $(id).onchange = P2);
@@ -1117,6 +1118,7 @@ function renderSettings() {
       } catch (e) { SY = null; syKeep(); lock(false); sySay(net(e)); } finally { syBusy = false; }
     };
   }
+  $('u-go').onclick = async () => { $('u-msg').textContent = '確かめています…'; const r = await upCheck(true); if ($('u-msg')) $('u-msg').textContent = r ? '新しい版に切りかえています…' : r === null ? 'つながりませんでした。ネットを確かめてください' : '最新の版です'; };
   $('d-exp').onclick = async () => {
     const name = `tango1900-backup-${today()}.json`, file = new File([packAll()], name, { type: 'application/json' });
     try { if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) return await navigator.share({ files: [file] }); } catch (e) { if (e && e.name === 'AbortError') return; }
@@ -1143,7 +1145,7 @@ function renderSettings() {
 let Z = null;   // 今のセッション
 const sess = $('session');
 function openSession() { sess.classList.remove('hide'); document.body.style.overflow = 'hidden'; }
-function closeSession() { Z = null; stopAudio(); sess.classList.add('hide'); sess.innerHTML = ''; document.body.style.overflow = ''; render(); }
+function closeSession() { Z = null; stopAudio(); sess.classList.add('hide'); sess.innerHTML = ''; document.body.style.overflow = ''; render(); upGo(); }
 
 // 新しく覚える：範囲を1セットずつ「見る → 答える」、最後まで自動で続ける
 function startNew(a, b, inc) {
@@ -1371,6 +1373,25 @@ addEventListener('keydown', ev => {
 });
 
 // =====================================================================
+//  新しい版：開いたとき・アプリに戻ったときに確かめて、あれば自動で読み込み直す
+// =====================================================================
+const VER = String(window.APP_VER || '').startsWith('__') ? '' : window.APP_VER || '';
+let upAt = 0, upNew = '';
+const verLabel = v => { const m = String(v).match(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)/); return m ? hm(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5])) + ' の版' : 'お試し版'; };
+async function upCheck(manual) {
+  if (!VER || (!manual && Date.now() - upAt < 30000)) return false; upAt = Date.now();
+  try { const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return false; upNew = (await r.json()).v || ''; } catch (e) { return null; }
+  if (!upNew || upNew === VER) return false;
+  upGo(manual); return true;
+}
+async function upGo(manual) {   // 学習中・入力中はじゃませず、終わってから
+  if (!upNew || upNew === VER) return; const a = document.activeElement;
+  if (!manual && (Z || (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.value))) return;
+  try { if (!manual && sessionStorage.getItem('w1900-up') === upNew) return; sessionStorage.setItem('w1900-up', upNew); } catch (e) { if (!manual) return; }
+  await saveKv(); location.reload();
+}
+
+// =====================================================================
 //  はじめる
 // =====================================================================
 document.querySelectorAll('.tabbar button').forEach(b => b.onclick = () => go(b.dataset.tab));
@@ -1383,7 +1404,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && to
 if (S.set.hq) hqStart();
 route();
 startKv();
-for (const ev of ['pagehide', 'visibilitychange']) addEventListener(ev, () => { if (ev === 'pagehide' || document.hidden) { saveKv(); if (syFirst) syncNow(); } else if (SY && kvOn && Date.now() - (SY.at || 0) > 20000) syncNow(); });
+for (const ev of ['pagehide', 'visibilitychange']) addEventListener(ev, () => { if (ev === 'pagehide' || document.hidden) { saveKv(); if (syFirst) syncNow(); } else { upCheck(); if (SY && kvOn && Date.now() - (SY.at || 0) > 20000) syncNow(); } });
 addEventListener('online', () => { if (SY && kvOn) syncNow(); });
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+upCheck();
 })();

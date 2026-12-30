@@ -49,7 +49,7 @@ window.WORDS = [
 2. GitHub のリポジトリで **Settings → Pages → Build and deployment → Source** を **GitHub Actions** にする
 3. **Actions** タブで「GitHub Pages に公開」が緑になったら、`https://<ユーザー名>.github.io/<リポジトリ名>/` で開ける
 
-ファイルを変えたら、`sw.js` の `VERSION` の数字を1つ上げてから push すると、スマホにも新しい版が届きます。
+push すると版の番号が自動で付き、アプリを開いたとき・戻ったときに新しい版へ自動で切りかわります。
 
 ## 学習データについて
 
