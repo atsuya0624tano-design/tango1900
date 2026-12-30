@@ -1,0 +1,73 @@
+name: 発音を録音する
+
+# 単語（tools/words.txt）や例文（notes.js）が増えたら、まだ録音がない分だけを20台に分けて作り、audio/ に入れてサイトに出す
+on:
+  push:
+    branches: [main]
+    paths: ['tools/**', 'notes.js', '.github/workflows/record.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: record
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  rec:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        i: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 声の道具を入れる
+        run: |
+          pip install -q kokoro-onnx==0.6.1 lameenc
+          B=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+          curl -sSfL --retry 5 --retry-all-errors -o /tmp/kokoro.onnx $B/kokoro-v1.0.onnx
+          curl -sSfL --retry 5 --retry-all-errors -o /tmp/voices.bin $B/voices-v1.0.bin
+      - name: 録音する
+        run: python tools/record.py ${{ matrix.i }} 20 out
+        env:
+          KOKORO_MODEL: /tmp/kokoro.onnx
+          KOKORO_VOICES: /tmp/voices.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rec-${{ matrix.i }}
+          path: out
+          if-no-files-found: ignore
+          retention-days: 3
+  save:
+    needs: rec
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rec-*
+          path: new
+          merge-multiple: true
+      - name: まとめて入れる
+        run: |
+          mkdir -p new audio && cp -r new/. audio/ && rm -rf new
+          # list.txt：録音がある物の一覧（アプリがこれを見て、録音を使うか決める）
+          { (cd audio/w && ls | sed 's/\.mp3$//' | sed 's/^/w /'); [ -d audio/x ] && (cd audio/x && ls | sed 's/\.mp3$//' | sed 's/^/x /'); } > audio/list.txt
+          wc -l audio/list.txt; du -sh audio
+          git config user.name github-actions; git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add audio && { git diff --cached --quiet || git commit -qm "発音の録音を追加"; }
+          git pull -q --rebase && git push -q
+      - name: サイトに出す
+        run: gh workflow run pages.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
