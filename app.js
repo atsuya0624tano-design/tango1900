@@ -57,11 +57,52 @@ let S = load();
 function load() {
   try {
     const r = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (r && r.v === 1) { const d = DEF(); return { ...d, ...r, plan: { ...d.plan, ...r.plan }, set: { ...d.set, ...r.set }, rng: { ...d.rng, ...r.rng } }; }
+    if (r && r.v === 1) return fillState(r);
   } catch (e) {}
   return DEF();
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('保存できませんでした（ブラウザの保存領域がいっぱいかもしれません）'); } }
+function fillState(r) { const d = DEF(); return { ...d, ...r, plan: { ...d.plan, ...r.plan }, set: { ...d.set, ...r.set }, rng: { ...d.rng, ...r.rng } }; }
+// 保存は2か所：すぐ読める場所（localStorage）と、広い場所（IndexedDB）。片方が消えたり、いっぱいになったりしても、もう片方から戻す
+const kv = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => { try { const r = indexedDB.open('w1900-data', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }));
+  const tx = (mode, fn) => open().then(db => new Promise((res, rej) => { const t = db.transaction('kv', mode), r = fn(t.objectStore('kv')); t.oncomplete = () => res(r && r.result); t.onerror = t.onabort = () => rej(t.error); }));
+  return { get: k => tx('readonly', st => st.get(k)), set: (k, v) => tx('readwrite', st => st.put(v, k)), del: k => tx('readwrite', st => st.delete(k)) };
+})();
+let kvOn = false, kvT = 0, savedAt = 0;   // kvOn：起動時の読み込みが終わるまでは、広い場所へ書かない
+function save() {
+  S.t = Date.now(); let ok = true;
+  try { localStorage.setItem(KEY, JSON.stringify(S)); savedAt = S.t; } catch (e) { ok = false; }
+  if (kvOn) { clearTimeout(kvT); kvT = setTimeout(() => saveKv(ok), ok ? 400 : 0); }
+}
+function saveKv(ok = true) {
+  clearTimeout(kvT); if (!kvOn) return Promise.resolve();
+  return kv.set('state', JSON.stringify(S)).then(() => { savedAt = S.t; }, () => { if (!ok) toast('保存できませんでした。設定の「バックアップを保存」を押してください'); });
+}
+async function startKv() {   // 起動時：2か所を比べて、足りないほうを直す
+  let st, wd, on;
+  try { [st, wd, on] = await Promise.all([kv.get('state'), kv.get('words'), kv.get('online')]); } catch (e) { return; }
+  if (wd && wd.length && !IMPORTED) {   // 単語リストが消えていたら戻す
+    let again = false; try { again = !!sessionStorage.getItem('w1900-fix'); sessionStorage.setItem('w1900-fix', '1'); } catch (e) {}
+    if (!again) { try { localStorage.setItem(WKEY, JSON.stringify(wd)); if (st) localStorage.setItem(KEY, st); return location.reload(); } catch (e) {} }
+  }
+  try { const r = st && JSON.parse(st); if (r && r.v === 1 && (r.t || 0) > (S.t || 0)) { S = fillState(r); bkI = -1; if (!Z) render(); } } catch (e) {}
+  if (on) ONLINE = { ...on, ...ONLINE };
+  kvOn = true;
+  if (IMPORTED && !wd) kv.set('words', IMPORTED).catch(() => {});
+  saveKv(); onlineSave();
+  if (tab === 'book' && !Z && !bkQ) render();
+  if (IMPORTED) askPersist();
+}
+// ブラウザに「勝手に消さないで」と頼む（断られることもある）
+async function askPersist() { try { return (await navigator.storage.persisted()) || (await navigator.storage.persist()); } catch (e) { return null; } }
+const packAll = () => JSON.stringify({ app: 'tango1900', v: 2, at: today(), state: S, words: IMPORTED });
+function unpackAll(text) {   // バックアップを読む（前の形の、学習データだけのものも読める）
+  const r = JSON.parse(text), st = r && r.v === 2 ? r.state : r;
+  if (!st || st.v !== 1 || typeof st.prog !== 'object') throw new Error('bad');
+  const words = r.v === 2 && Array.isArray(r.words) && r.words.length && r.words.every(x => Array.isArray(x) && +x[0] > 0 && x[1] && x[2]) ? r.words : null;
+  return { st, words };
+}
 
 // =====================================================================
 //  採点（助詞まで完全一致。；で区切った意味のどれか1つでOK）
@@ -283,8 +324,9 @@ const autoSay = w => { if (S.set.auto) say(w); };
 //  例文（Tatoeba：人が書いた英文と日本語訳）と英語の辞書（Free Dictionary API / Wiktionary）
 // =====================================================================
 const OKEY = 'w1900-online-v1';
-let ONLINE = (() => { try { return JSON.parse(localStorage.getItem(OKEY) || '{}'); } catch (e) { return {}; } })();
-const onlineSave = () => { try { localStorage.setItem(OKEY, JSON.stringify(ONLINE)); } catch (e) { ONLINE = {}; } };
+let ONLINE = (() => { try { return JSON.parse(localStorage.getItem(OKEY) || '{}'); } catch (e) { return {}; } })(), onT = 0;
+// 調べた例文は広い場所だけに置く（学習の記録の保存場所をふさがないように）
+const onlineSave = () => { if (!kvOn) return; clearTimeout(onT); onT = setTimeout(() => kv.set('online', ONLINE).then(() => { try { localStorage.removeItem(OKEY); } catch (e) {} }, () => {}), 800); };
 const onlinePending = {};
 const POS = { noun: '名詞', verb: '動詞', adjective: '形容詞', adverb: '副詞', preposition: '前置詞', conjunction: '接続詞', pronoun: '代名詞', interjection: '間投詞' };
 async function getTatoeba(w) {
@@ -845,7 +887,7 @@ function renderSettings() {
     </div><div class="foot">${PL ? (PL.err ? `<span class="warn">${esc(PL.err)}</span>` : `まだ覚えていない ${PL.left}語 → 1日 ${PL.per}語ずつ${PL.lastNew ? `、${dlabel(PL.lastNew.d)}に新しい単語が終わります` : ''}。`) : ''}「1日の新しい単語」を空欄にすると、テストの日に合わせて自動で割り振ります。</div></div>
     ${PL && PL.rows.length ? `<div class="group"><h2>テストまでの予定</h2><div class="card">${PL.rows.map((r, i) => `<div class="row"><span style="width:6.6em;flex:none;font-weight:${i < 2 ? 900 : 600};color:${i === 0 ? 'var(--blue)' : 'inherit'}">${dlabel(r.d)}</span><span class="grow sub small">${r.nw.length ? `新しく ${r.nw.length}語 ${rng(r.nw)}` : r.fin ? `総復習 No.${r.fin[0]}〜${r.fin[1]}` : '新しい単語なし'}</span><span class="val">${r.nw.length + r.rev}語</span></div>`).join('')}</div><div class="foot">右の数は、その日の新しい単語と復習の合計です。</div></div>` : ''}
     <div class="group"><h2>単語リスト</h2><div class="card">
-      <div class="row"><span class="grow">今のリスト</span><span class="val">${IMPORTED ? '読み込んだリスト' : 'サンプル'}・${WORDS.length}語（No.${MINN}〜${MAXN}）</span></div>
+      <div class="row"><span class="grow" style="flex:none">今のリスト</span><span class="val" style="flex:1;text-align:right">${IMPORTED ? '読み込んだリスト' : 'サンプル'}・${WORDS.length}語（No.${MINN}〜${MAXN}）</span></div>
       <div class="row"><span class="grow">単語リストを読み込む</span><button class="btn sm pri" id="w-open">${ic('upload')}読み込む</button></div>
       ${IMPORTED ? `<div class="row"><span class="grow">サンプルに戻す</span><button class="btn sm" id="w-clear">戻す</button></div>` : ''}
     </div><div class="foot">「1 create — を創り出す；を引き起こす」のように1行1語で貼ります。番号・英単語・意味の間は「—」「タブ」「スペース」どれでもOK。リストはこの端末の中だけに保存されます。</div>
@@ -862,14 +904,15 @@ function renderSettings() {
       <div class="row"><div class="grow">全部の単語を高品質の声にする<div class="sub small" id="hq-status">${hqStatusText()}</div></div><button class="btn sm pri" id="hq-go" ${HQ.state === 'loading' ? 'disabled' : ''}>${HQ.state === 'ready' ? '使えます' : 'ダウンロード（約90MB）'}</button></div>
       <div class="row"><div class="grow">全部の単語の音声を先に作る<div class="sub small" id="hq-bulk">オフラインでも鳴るように、端末に保存しておきます</div></div><button class="btn sm" id="hq-all" ${HQ.state === 'ready' ? '' : 'disabled'}>${HQ.bulk ? 'とめる' : '作る'}</button></div>
     </div><div class="foot">苦手単語とその例文は、前もって録音した声で読みます。ほかの単語と例文は、ダウンロードした高品質の声をこの端末の中で動かして作ります（最初の1回だけダウンロード。Wi-Fiがおすすめ）。準備ができるまでは端末の英語の声で読みます。</div></div>
-    <div class="group"><h2>データ</h2><div class="card">
-      <div class="row"><span class="grow">単語リスト</span><span class="val">${WORDS.length}語（No.${MINN}〜${MAXN}）</span></div>
-      <div class="row"><span class="grow">例文と録音</span><span class="val">${Object.keys(EX).filter(w => BYW[w]).length}語</span></div>
-      <div class="row"><span class="grow">学習データを書き出す</span><button class="btn sm" id="d-exp">${ic('download')}書き出し</button></div>
-      <div class="row"><span class="grow">書き出したデータを読み込む</span><button class="btn sm" id="d-imp">${ic('upload')}読み込み</button></div>
+    <div class="group"><h2>保存</h2><div class="card">
+      <div class="row"><div class="grow">この端末に自動で保存<div class="sub small" id="d-when"></div></div><span class="ok">${ic('circle-check')}</span></div>
+      <div class="row"><div class="grow">消えにくくする<div class="sub small" id="d-pmsg">確認しています…</div></div><button class="btn sm hide" id="d-persist">オンにする</button></div>
+      <div class="row"><div class="grow">バックアップを保存<div class="sub small">単語リスト・記録・苦手・設定を1つのファイルにします</div></div><button class="btn sm" id="d-exp">${ic('download')}保存</button></div>
+      <div class="row"><div class="grow">バックアップから戻す<div class="sub small">ほかの端末に移すときもこれを使います</div></div><button class="btn sm" id="d-imp">${ic('upload')}戻す</button></div>
       <div class="row"><span class="grow warn">学習データを全部消す</span><button class="btn sm bad" id="d-reset">消す</button></div>
-    </div><div class="foot">学習データはこの端末のブラウザの中だけに保存されます。スマホとパソコンで合わせるときは、書き出し→読み込みで移してください。</div>
-    <div id="d-box" class="card pad hide" style="margin-top:10px"><textarea id="d-text" rows="6" aria-label="学習データ"></textarea><div class="flex" style="margin-top:10px"><button class="btn sm pri" id="d-copy">${ic('copy')}コピー</button><button class="btn sm" id="d-file">${ic('download')}ファイルで保存</button><label class="btn sm" style="cursor:pointer">${ic('file-up')}ファイルを選ぶ<input id="d-pick" type="file" accept=".json,application/json,text/plain" class="hide"></label><button class="btn sm pri" id="d-load">このデータを読み込む</button></div></div></div>
+    </div>
+    <div id="d-box" class="card pad hide" style="margin-top:10px"><div class="flex"><label class="btn sm pri" style="cursor:pointer">${ic('file-up')}ファイルを選ぶ<input id="d-pick" type="file" accept=".json,application/json,text/plain" class="hide"></label><button class="btn sm" id="d-copy">${ic('copy')}今のデータをコピー</button></div><p class="sub small" style="margin:12px 0 4px">コピーした文字を貼って戻すこともできます</p><textarea id="d-text" rows="4" aria-label="バックアップの文字"></textarea><button class="btn sm" id="d-load" style="margin-top:10px">貼った文字から戻す</button></div>
+    <div class="foot">保存先はこの端末のブラウザの中です。Safari で開いた画面と、ホーム画面に追加したアプリでは、保存先が別になることがあります。いつも同じほうで開いてください。</div></div>
     <div class="group"><h2>使い方</h2><div class="card pad"><ol style="margin:0;padding-left:1.3em;font-weight:600;line-height:1.8">
       <li>「設定」でテストの日と1日の新しい単語の数を決める</li>
       <li>もう覚えている単語は「学習 → 記録する」で登録する</li>
@@ -898,7 +941,7 @@ function renderSettings() {
     })();
   };
   $('w-open').onclick = () => { $('w-box').classList.remove('hide'); $('w-text').focus(); };
-  if ($('w-clear')) $('w-clear').onclick = () => { try { localStorage.removeItem(WKEY); } catch (e) {} location.reload(); };
+  if ($('w-clear')) $('w-clear').onclick = async () => { try { localStorage.removeItem(WKEY); } catch (e) {} try { await kv.del('words'); } catch (e) {} location.reload(); };
   $('w-pick').onchange = () => { const f = $('w-pick').files[0]; if (f) f.text().then(t => { $('w-text').value = t; $('w-msg').textContent = 'ファイルを読みました。「このリストを使う」を押してください'; }); };
   $('w-load').onclick = () => {
     const got = parseWords($('w-text').value);
@@ -907,18 +950,31 @@ function renderSettings() {
     const ns = new Set(got.map(r => r[0])), max = Math.max(...ns), miss = []; for (let i = 1; i <= max; i++) if (!ns.has(i)) miss.push(i);
     $('w-msg').textContent = `${got.length}語を読み込みました${miss.length ? `（抜けている番号：${miss.slice(0, 5).join(', ')}${miss.length > 5 ? ' ほか' + (miss.length - 5) + '個' : ''}）` : ''}。画面を読み込み直します…`;
     S.plan.from = Math.min(...ns); S.plan.to = max; S.rng.learn = [S.plan.from, Math.min(max, S.plan.from + 99)]; S.rng.test = [...S.rng.learn]; save();
-    setTimeout(() => { location.hash = 'home'; location.reload(); }, 900);
+    askPersist(); Promise.race([Promise.allSettled([kv.set('words', got), saveKv()]), new Promise(r => setTimeout(r, 2000))]).then(() => setTimeout(() => { location.hash = 'home'; location.reload(); }, 900));
   };
   const box = $('d-box');
-  $('d-exp').onclick = () => { box.classList.remove('hide'); $('d-text').value = JSON.stringify(S); $('d-text').select(); };
-  $('d-imp').onclick = () => { box.classList.remove('hide'); $('d-text').value = ''; $('d-text').focus(); };
-  $('d-copy').onclick = () => { const v = $('d-text').value || JSON.stringify(S); navigator.clipboard ? navigator.clipboard.writeText(v).then(() => toast('コピーしました'), () => { $('d-text').select(); toast('選択したので、コピーしてください'); }) : ($('d-text').select(), toast('選択したので、コピーしてください')); };
-  $('d-file').onclick = () => { try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `w1900-backup-${today()}.json`; document.body.appendChild(a); a.click(); a.remove(); } catch (e) { toast('この画面ではファイル保存ができません。コピーを使ってください'); } };
-  $('d-pick').onchange = () => { const f = $('d-pick').files[0]; if (!f) return; f.text().then(t => { $('d-text').value = t; toast('ファイルを読みました。「このデータを読み込む」を押してください'); }); };
-  $('d-load').onclick = () => {
-    try { const r = JSON.parse($('d-text').value); if (!r || r.v !== 1 || typeof r.prog !== 'object') throw 0; const d = DEF(); S = { ...d, ...r, plan: { ...d.plan, ...r.plan }, set: { ...d.set, ...r.set }, rng: { ...d.rng, ...r.rng } }; save(); toast('読み込みました'); render(); }
-    catch (e) { toast('読み込めませんでした。書き出したデータをそのまま貼ってください'); }
+  const hm = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  $('d-when').textContent = `${IMPORTED ? `単語リスト${WORDS.length}語と学習の記録` : '学習の記録'}${savedAt || S.t ? `（最後の保存 ${hm(savedAt || S.t)}）` : ''}`;
+  const pmsg = (on, asked) => { if (!$('d-pmsg')) return; $('d-pmsg').textContent = on ? 'オンになっています' : on === null ? 'このブラウザでは設定できません。ときどきバックアップを保存してください' : asked ? 'ブラウザに断られました。ホーム画面に追加して使うと、オンにできることがあります' : 'ブラウザが古いデータを片づけるときに、消されにくくします'; $('d-persist').classList.toggle('hide', on !== false); };
+  (navigator.storage && navigator.storage.persisted ? navigator.storage.persisted() : Promise.resolve(null)).then(v => pmsg(v), () => pmsg(null));
+  $('d-persist').onclick = () => askPersist().then(v => pmsg(v, true));
+  $('d-exp').onclick = async () => {
+    const name = `tango1900-backup-${today()}.json`, file = new File([packAll()], name, { type: 'application/json' });
+    try { if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) return await navigator.share({ files: [file] }); } catch (e) { if (e && e.name === 'AbortError') return; }
+    try { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove(); toast('バックアップを保存しました'); } catch (e) { box.classList.remove('hide'); toast('ファイルにできませんでした。「今のデータをコピー」を使ってください'); }
   };
+  $('d-imp').onclick = () => { box.classList.toggle('hide'); if (!box.classList.contains('hide')) box.scrollIntoView({ block: 'center' }); };
+  $('d-copy').onclick = () => { const v = packAll(), man = () => { $('d-text').value = v; $('d-text').select(); toast('選択したので、コピーしてください'); }; navigator.clipboard ? navigator.clipboard.writeText(v).then(() => toast('コピーしました'), man) : man(); };
+  const back = async text => {
+    let r; try { r = unpackAll(text); } catch (e) { return toast('戻せませんでした。このアプリのバックアップか確かめてください'); }
+    const js = JSON.stringify({ ...r.st, t: Date.now() });
+    try { if (r.words) localStorage.setItem(WKEY, JSON.stringify(r.words)); localStorage.setItem(KEY, js); } catch (e) { return toast('保存できませんでした（ブラウザの保存領域が足りません）'); }
+    S = fillState(JSON.parse(js)); clearTimeout(kvT); kvOn = false;
+    try { if (r.words) await kv.set('words', r.words); await kv.set('state', js); } catch (e) {}
+    toast(r.words ? `単語リスト${r.words.length}語と記録を戻しました` : '記録を戻しました'); setTimeout(() => { location.hash = 'home'; location.reload(); }, 900);
+  };
+  $('d-pick').onchange = () => { const f = $('d-pick').files[0]; if (f) f.text().then(back); };
+  $('d-load').onclick = () => back($('d-text').value);
   $('d-reset').onclick = () => { const b = $('d-reset'); if (b.dataset.sure) { S = DEF(); save(); toast('学習データを消しました'); render(); } else { b.dataset.sure = '1'; b.textContent = 'もう一度押すと消えます'; } };
 }
 
@@ -1167,5 +1223,7 @@ setInterval(() => { if (today() !== lastDay) { lastDay = today(); if (!Z) render
 document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== lastDay) { lastDay = today(); if (!Z) render(); } });
 if (S.set.hq) hqStart();
 route();
+startKv();
+for (const ev of ['pagehide', 'visibilitychange']) addEventListener(ev, () => { if (ev === 'pagehide' || document.hidden) saveKv(); });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
