@@ -1,6 +1,6 @@
 # 発音の録音を作る（Kokoro・男性の声 am_michael）。GitHub Actions（.github/workflows/record.yml）から動かす。
 #   python tools/record.py <何台目> <全部で何台> <出す場所>
-#   もう録音がある物は作らない。単語は tools/words.txt、例文は notes.js から読む。
+#   もう録音がある物は作らない。単語は tools/words.txt、例文は notes.js と sents.txt から読む。日本語は record_ja.py。
 import os, re, sys
 from multiprocessing import Pool
 
@@ -15,6 +15,10 @@ def jobs():
         p = l.rstrip('\n').split('|')
         if len(p) == 5 and re.fullmatch(r"[a-z][a-z'-]*", p[0]) and p[3]:
             out.append((p[3], f'x/{p[0]}.mp3'))
+    if os.path.exists(f'{ROOT}/sents.txt'):      # Tatoeba から選んだ例文（tools/sents.py）
+        for l in open(f'{ROOT}/sents.txt', encoding='utf8'):
+            p = l.rstrip('\n').split('|')
+            if len(p) == 3: out.append((p[1], f't/{p[0]}.mp3'))
     return [j for j in out if not os.path.exists(f'{ROOT}/audio/{j[1]}')]
 
 K = None

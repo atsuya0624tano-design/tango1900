@@ -1,6 +1,7 @@
 name: 発音を録音する
 
-# 単語（tools/words.txt）や例文（notes.js）が増えたら、まだ録音がない分だけを20台に分けて作り、audio/ に入れてサイトに出す
+# 単語（tools/words.txt）や例文（notes.js・sents.txt）が増えたら、まだ録音がない分だけを20台に分けて作り、audio/ に入れてサイトに出す
+#   英語：Kokoro（am_michael）、日本語：VOICEVOX:冥鳴ひまり
 on:
   push:
     branches: [main]
@@ -14,29 +15,63 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  VV_DIC: /tmp/vv/open_jtalk_dic_utf_8-1.11
+  VV_ORT: /tmp/vv/voicevox_onnxruntime-linux-x64-1.17.3/lib/libvoicevox_onnxruntime.so.1.17.3
+  VV_VVM: /tmp/vv/1.vvm
+  KOKORO_MODEL: /tmp/kokoro.onnx
+  KOKORO_VOICES: /tmp/voices.bin
+
 jobs:
+  pick:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 例文を選ぶ
+        run: |
+          mkdir -p /tmp/vv
+          pip install -q https://github.com/VOICEVOX/voicevox_core/releases/download/0.17.2/voicevox_core-0.17.2-cp310-abi3-manylinux_2_34_x86_64.whl sudachipy sudachidict_core fugashi unidic-lite
+          curl -sSfL --retry 5 --retry-all-errors https://github.com/r9y9/open_jtalk/releases/download/v1.11.1/open_jtalk_dic_utf_8-1.11.tar.gz | tar xz -C /tmp/vv
+          python -W ignore tools/sents.py
+          wc -lc sents.txt; shuf -n 25 --random-source=<(yes) sents.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sents
+          path: sents.txt
+          retention-days: 3
   rec:
-    runs-on: ubuntu-latest
+    needs: pick
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         i: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sents
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: 声の道具を入れる
         run: |
-          pip install -q kokoro-onnx==0.6.1 lameenc
+          mkdir -p /tmp/vv
+          G() { curl -sSfL --retry 5 --retry-all-errors "$@"; }
+          pip install -q kokoro-onnx==0.6.1 lameenc https://github.com/VOICEVOX/voicevox_core/releases/download/0.17.2/voicevox_core-0.17.2-cp310-abi3-manylinux_2_34_x86_64.whl
           B=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
-          curl -sSfL --retry 5 --retry-all-errors -o /tmp/kokoro.onnx $B/kokoro-v1.0.onnx
-          curl -sSfL --retry 5 --retry-all-errors -o /tmp/voices.bin $B/voices-v1.0.bin
-      - name: 録音する
+          G -o /tmp/kokoro.onnx $B/kokoro-v1.0.onnx
+          G -o /tmp/voices.bin $B/voices-v1.0.bin
+          G https://github.com/r9y9/open_jtalk/releases/download/v1.11.1/open_jtalk_dic_utf_8-1.11.tar.gz | tar xz -C /tmp/vv
+          G https://github.com/VOICEVOX/onnxruntime-builder/releases/download/voicevox_onnxruntime-1.17.3/voicevox_onnxruntime-linux-x64-1.17.3.tgz | tar xz -C /tmp/vv
+          G -o /tmp/vv/1.vvm https://github.com/VOICEVOX/voicevox_vvm/raw/185bac2b4e4ca7550a0997f0e3ef61654a3e4b81/vvms/1.vvm
+      - name: 日本語を録音する
+        run: python tools/record_ja.py ${{ matrix.i }} 20 out
+      - name: 英語を録音する
         run: python tools/record.py ${{ matrix.i }} 20 out
-        env:
-          KOKORO_MODEL: /tmp/kokoro.onnx
-          KOKORO_VOICES: /tmp/voices.bin
       - uses: actions/upload-artifact@v4
         with:
           name: rec-${{ matrix.i }}
@@ -46,12 +81,15 @@ jobs:
   save:
     needs: rec
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       actions: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sents
       - uses: actions/download-artifact@v4
         with:
           pattern: rec-*
@@ -61,10 +99,10 @@ jobs:
         run: |
           mkdir -p new audio && cp -r new/. audio/ && rm -rf new
           # list.txt：録音がある物の一覧（アプリがこれを見て、録音を使うか決める）
-          { (cd audio/w && ls | sed 's/\.mp3$//' | sed 's/^/w /'); [ -d audio/x ] && (cd audio/x && ls | sed 's/\.mp3$//' | sed 's/^/x /'); } > audio/list.txt
-          wc -l audio/list.txt; du -sh audio
+          for k in w x xj ej t tj; do [ -d audio/$k ] && (cd audio/$k && ls | sed 's/\.mp3$//' | sed "s/^/$k /"); done > audio/list.txt
+          cut -d' ' -f1 audio/list.txt | sort | uniq -c; du -sh --apparent-size audio
           git config user.name github-actions; git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add audio && { git diff --cached --quiet || git commit -qm "発音の録音を追加"; }
+          git add audio sents.txt && { git diff --cached --quiet || git commit -qm "録音を追加"; }
           git pull -q --rebase && git push -q
       - name: サイトに出す
         run: gh workflow run pages.yml --ref main
