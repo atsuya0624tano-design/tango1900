@@ -3460,6 +3460,7 @@ dirty
 dis
 disability
 disable
+disabled
 disadvantage
 disagree
 disagreement
@@ -5291,6 +5292,7 @@ great
 greatly
 greatness
 gree
+greed
 greedy
 greek
 greeks
@@ -6040,6 +6042,7 @@ incision
 incite
 inclination
 incline
+inclined
 include
 inclusion
 inclusive

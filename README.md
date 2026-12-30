@@ -15,7 +15,8 @@
 - **記録**：2週間の学習数のグラフ、正答率、連続日数、これまでの記録
 - **設定**：テストの日・範囲・1日の新しい単語の数・最後の総復習からプランを自動作成、音声、バックアップの保存／戻す
 - **採点**：助詞まで完全一致。`；` で区切った意味のどれか1つでOK。`（を）` は省略可、`調査［探究］する` はどちらでも正解。漢字の変換ミスなどは「正解にする」で直せる
-- **音声**：男性の自然な声（Kokoro の Michael）。苦手単語と例文は前もって録音した音声、ほかの単語と例文は「設定 → 音声 → ダウンロード（約90MB）」のあと、ブラウザの中で自動で作って端末に保存（オフラインでも鳴る）。準備ができるまでは端末の英語の声
+- **音声**：前もって録音した自然な男性の声（Kokoro の Michael）。よく使われる英単語 約1万3千語と、アプリの例文を `audio/` に入れてある。「設定 → 音声 → 音声を全部保存する」を押すと、自分のリストの分だけ端末に保存し、オフラインでもすぐ鳴る。録音がない分は端末の英語の声（「ダウンロード（約90MB）」で同じ声にもできる）
+- **録音の追加**：`tools/words.txt` に単語を足すか `notes.js` に例文を足して push すると、GitHub Actions（`.github/workflows/record.yml`）が足りない分だけ録音する
 - **単語帳**：1語1ページで横にめくれて、スクロールなしで1画面に収まる。ページが変わると発音が自動で鳴る（設定の「単語を自動で読み上げる」で切れる）。上の検索欄で、つづり・意味・番号から探せる。意味・点差がつく意味・語源・例文1つ・使い方を表示（中身は `notes.js`、`examples.js`、`origins.js`）
 - **例文・意味（自動）**：苦手単語は日本語の使い方・似た単語との違いつき。ほかの単語は Tatoeba から日本語訳つきの例文、Free Dictionary API から英語の意味と類義語を自動で取得
 - **キーボード**：Enter で答え合わせ・次へ、← → で前後、Space で発音、Esc でやめる。スマホは「見る」画面を左右にスワイプ
@@ -61,6 +62,7 @@ push すると版の番号が自動で付き、アプリを開いたとき・戻
 ## ライセンスなど
 
 - アイコン：[Lucide](https://lucide.dev)（ISC License）
+- 録音する単語の選び方：[wordfreq](https://github.com/rspeer/wordfreq) のよく使われる英単語の順位と [simplemma](https://github.com/adbar/simplemma) を利用
 - 音声：[Kokoro](https://github.com/hexgrad/kokoro) と [kokoro-js](https://www.npmjs.com/package/kokoro-js)（Apache-2.0）
 - 例文：[Tatoeba](https://tatoeba.org)（CC BY 2.0 FR）
 - 英語の意味：[Free Dictionary API](https://dictionaryapi.dev)（Wiktionary, CC BY-SA）

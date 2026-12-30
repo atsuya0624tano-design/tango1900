@@ -107,7 +107,8 @@ const syKeep = () => { const j = SY ? JSON.stringify(SY) : null; try { j ? local
 const syWords = () => { if (SY) { SY.wd = true; syKeep(); } };
 const sj = o => o && typeof o === 'object' ? Array.isArray(o) ? '[' + o.map(sj).join() + ']' : '{' + Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + sj(o[k])).join() + '}' : String(JSON.stringify(o));
 const same = (a, b) => sj(a) === sj(b);
-function syState() { const o = JSON.parse(JSON.stringify(S)); delete o.t; delete o.set.hq; delete o.set.voice; return o; }   // 音声の設定は端末ごと
+const LOCAL = ['hq', 'voice', 'off'];
+function syState() { const o = JSON.parse(JSON.stringify(S)); delete o.t; for (const k of LOCAL) delete o.set[k]; return o; }   // 音声の設定は端末ごと
 // 3つを比べて合わせる：b＝前にそろえた時、l＝この端末、c＝預けたデータ。片方だけ変わった所は変わったほう、両方なら合わせる
 function merge3(b, l, c, pref = 'l', key = '') {
   if (same(l, c) || same(c, b)) return l; if (same(l, b)) return c;
@@ -123,7 +124,7 @@ function merge3(b, l, c, pref = 'l', key = '') {
   return l === undefined ? c : c === undefined ? l : pref === 'c' ? c : l;
 }
 function syApply(m) {
-  S = fillState({ ...m, set: { ...m.set, hq: S.set.hq, voice: S.set.voice } }); save();
+  S = fillState({ ...m, set: { ...m.set, ...Object.fromEntries(LOCAL.filter(k => S.set[k] !== undefined).map(k => [k, S.set[k]])) } }); save();
   const a = document.activeElement; if (!Z && tab !== 'book' && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) { const y = scrollY; render(); scrollTo(0, y); }
 }
 function sySay(m) { syMsg = m; const el = $('y-msg'); if (el) el.textContent = m; }
@@ -295,11 +296,15 @@ const MALE = /Andrew|Brian|Guy|Christopher|Eric|Roger|Steffan|Davis|Jason|Tony|A
 const BEST = [/(Andrew|Brian|Guy|Christopher|Eric|Roger|Steffan|Davis).*Natural/i, /Evan|Nathan|Aaron|Reed/i, /\bTom\b|\bAlex\b/i, /en-us-x-(iom|tpd|iol)/i, /English Male/i];
 const enVoices = () => { try { return speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)); } catch (e) { return []; } };
 function bestVoice() { const vs = enVoices(), us = vs.filter(v => /^en[-_]US/i.test(v.lang)); for (const re of BEST) { const v = us.find(v => re.test(v.name)) || vs.find(v => re.test(v.name)); if (v) return v; } return us.find(v => MALE.test(v.name)) || us[0] || vs[0] || null; }
+// 録音がある物の一覧（audio/list.txt）。w：単語、x：notes.js の例文
+const HAS = { w: new Set(), x: new Set(), ok: false };
+const hasReady = fetch('audio/list.txt').then(r => (r.ok ? r.text() : '')).then(t => { for (const l of t.split('\n')) { const k = l[0]; if ((k === 'w' || k === 'x') && l[1] === ' ') HAS[k].add(l.slice(2).trim()); } HAS.ok = HAS.w.size > 0; }).catch(() => {});
+let SENT = null;   // 例文 → 録音の場所
 function recSrc(text) {
   const t = String(text).trim(), w = lc(t);
-  if (EX[w]) return 'audio/w/' + encodeURIComponent(w) + '.mp3';
-  for (const [k, v] of Object.entries(EX)) { const i = (v.ex || []).findIndex(x => x.en === t); if (i >= 0) return `audio/e/${encodeURIComponent(k)}-${i + 1}.mp3`; }
-  return null;
+  if (EX[w] || HAS.w.has(w)) return 'audio/w/' + encodeURIComponent(w) + '.mp3';
+  if (!SENT) { SENT = new Map(); for (const [k, v] of Object.entries(window.NOTES || {})) if (v.en) SENT.set(v.en, ['x', k]); for (const [k, v] of Object.entries(EX)) (v.ex || []).forEach((x, i) => SENT.set(x.en, ['e', `${k}-${i + 1}`])); }
+  const h = SENT.get(t); return h && (h[0] === 'e' || HAS.x.has(h[1])) ? `audio/${h[0]}/${encodeURIComponent(h[1])}.mp3` : null;
 }
 const BLOB = {}, BURL = {};
 const player = (() => { try { const a = new Audio(); a.preload = 'auto'; return a; } catch (e) { return null; } })();
@@ -308,11 +313,38 @@ let unlocked = false;
 function unlock() { if (unlocked || !player) return; unlocked = true; try { player.src = SILENT; const p = player.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
 addEventListener('pointerdown', unlock, { once: true, capture: true });
 addEventListener('keydown', unlock, { once: true, capture: true });
+// 録音を取ってくる。一度取った物は端末に残して、次からはネットなしで鳴らす
+const audBox = () => (window.caches ? caches.open('w1900-audio').catch(() => null) : Promise.resolve(null));
+async function audGet(src, tries = 3) {
+  const c = await audBox(), hit = c && await c.match(src).catch(() => null); if (hit) return hit.blob();
+  for (let i = 0; ; i++) {
+    try { const r = await fetch(src); if (r.ok) { if (c) await c.put(src, r.clone()).catch(() => {}); return r.blob(); } if (r.status === 404 || i >= tries - 1) throw Object.assign(new Error(r.status), { stop: true }); }
+    catch (e) { if (e.stop || i >= tries - 1) throw e; }
+    await new Promise(r => setTimeout(r, 600 * (i + 1) ** 2));
+  }
+}
+// 全部の録音を端末に保存する（12個ずつ同時に）。途中でやめても、できた分は残る
+const OFF = { run: false, stop: false, n: 0, all: 0, bad: 0 };
+const offList = () => { const o = new Set(); for (const e of WORDS) { const r = recSrc(e.w); if (r) o.add(r); const k = lc(e.w), x = EX[k] && EX[k].ex && EX[k].ex[0] ? EX[k].ex[0].en : NOTES[k] && NOTES[k].en, y = x && recSrc(x); if (y) o.add(y); } return [...o]; };
+async function offLeft() { const c = await audBox(); if (!c) return null; const have = new Set((await c.keys()).map(r => new URL(r.url).pathname)), l = offList(); return { all: l.length, left: l.filter(u => !have.has(new URL(u, location.href).pathname)) }; }
+const offMsg = t => { const el = $('off-msg'); if (el) el.textContent = t; const b = $('off-go'); if (b) b.textContent = OFF.run ? 'とめる' : '保存'; };
+async function offRun(quiet) {
+  if (OFF.run) return; OFF.run = true; OFF.stop = false; OFF.bad = 0; await hasReady;
+  const q = await offLeft(); if (!q) { OFF.run = false; return offMsg('このブラウザでは保存できません'); }
+  OFF.all = q.all; OFF.n = q.all - q.left.length; const left = q.left.slice(), t0 = Date.now(); offMsg(`${OFF.n} / ${OFF.all}`);
+  await Promise.all(Array.from({ length: quiet ? 4 : 12 }, async () => { while (left.length && !OFF.stop && OFF.bad < 30) { const u = left.shift(); try { await audGet(u); OFF.n++; } catch (e) { OFF.bad++; } offMsg(`保存しています ${OFF.n} / ${OFF.all}`); } }));
+  OFF.run = false; const done = OFF.n >= OFF.all; offShow(); if (!quiet) toast(done ? `全部保存しました（${Math.max(1, Math.round((Date.now() - t0) / 1000))}秒）` : OFF.stop ? 'とめました（保存した分は残っています）' : '一部を保存できませんでした。もう一度「保存」を押してください');
+}
+async function offShow() {
+  if (OFF.run) return offMsg(`保存しています ${OFF.n} / ${OFF.all}`); await hasReady; const q = await offLeft().catch(() => null); if (!$('off-msg')) return;
+  if (!q || !q.all) return offMsg(q ? '録音の一覧を取れませんでした。ネットにつないで開き直してください' : 'このブラウザでは保存できません');
+  offMsg(q.left.length ? `単語と例文 ${q.all}個のうち ${q.all - q.left.length}個を保存済み（残り 約${Math.max(1, Math.round(q.left.reduce((a, u) => a + (u.includes('/w/') ? 5 : 15), 0) / 1024))}MB）` : `単語と例文 ${q.all}個を全部保存済み。ネットなしで鳴ります`); const b = $('off-go'); if (b) b.classList.toggle('hide', !q.left.length);
+}
 function getBlob(src) {
-  if (!BLOB[src]) BLOB[src] = fetch(src).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); }).then(b => (BURL[src] = URL.createObjectURL(b))).catch(e => { delete BLOB[src]; throw e; });
+  if (!BLOB[src]) BLOB[src] = audGet(src).then(b => (BURL[src] = URL.createObjectURL(b))).catch(e => { delete BLOB[src]; throw e; });
   return BLOB[src];
 }
-function preload(words) { try { hqPrefetch((words || []).map(e => e.w || e)); (words || []).slice(0, 12).forEach(e => { if (e && e.w && !EX[lc(e.w)]) onlineInfo(e.w).catch(() => {}); }); } catch (x) {} for (const e of words || []) { const w = lc(e.w || e); if (EX[w]) { getBlob('audio/w/' + encodeURIComponent(w) + '.mp3').catch(() => {}); (EX[w].ex || []).forEach((x, i) => getBlob(`audio/e/${encodeURIComponent(w)}-${i + 1}.mp3`).catch(() => {})); } } }
+function preload(words) { for (const e of (words || []).slice(0, 20)) { const r = recSrc(e.w || e); if (r) getBlob(r).catch(() => {}); } try { hqPrefetch((words || []).map(e => e.w || e)); (words || []).slice(0, 12).forEach(e => { if (e && e.w && !EX[lc(e.w)]) onlineInfo(e.w).catch(() => {}); }); } catch (x) {} for (const e of words || []) { const w = lc(e.w || e); if (EX[w]) { getBlob('audio/w/' + encodeURIComponent(w) + '.mp3').catch(() => {}); (EX[w].ex || []).forEach((x, i) => getBlob(`audio/e/${encodeURIComponent(w)}-${i + 1}.mp3`).catch(() => {})); } } }
 let sayId = 0;
 function stopAudio() { try { speechSynthesis.cancel(); } catch (e) {} try { if (player) player.pause(); } catch (e) {} }
 function ttsSay(text, id) {
@@ -362,7 +394,7 @@ function hqMake(text) {   // 保存済みならそれを、なければ作る
   }).finally(() => { delete hqPending[k]; }));
 }
 function hqPrefetch(texts) { if (HQ.worker) for (const t of texts) if (t && !recSrc(t)) hqMake(t).catch(() => {}); }
-function hqUI() { if (tab === 'settings' && !Z) { const el = $('hq-status'); if (el) el.innerHTML = hqStatusText(); const b = $('hq-go'); if (b) { b.disabled = HQ.state === 'loading'; b.textContent = HQ.state === 'ready' ? '使えます' : HQ.state === 'error' ? 'もう一度' : 'ダウンロード（約90MB）'; } const a = $('hq-all'); if (a) a.disabled = HQ.state !== 'ready'; } }
+function hqUI() { if (tab === 'settings' && !Z) { const el = $('hq-status'); if (el) el.innerHTML = hqStatusText(); const b = $('hq-go'); if (b) { b.disabled = HQ.state === 'loading'; b.textContent = HQ.state === 'ready' ? '使えます' : HQ.state === 'error' ? 'もう一度' : 'ダウンロード（約90MB）'; } } }
 function hqStatusText() {
   if (HQ.state === 'ready') return '<span class="ok">使えます</span>';
   if (HQ.state === 'loading') return HQ.total ? `ダウンロード中 ${Math.round(HQ.loaded / 1048576)} / ${Math.round(HQ.total / 1048576)}MB` : '準備中…';
@@ -389,7 +421,7 @@ function say(text) {
   idb.get(hqKey(text)).then(b => {
     if (id !== sayId) return;
     if (b) return playBlobUrl(URL.createObjectURL(b), text, id, device);
-    if (HQ.state !== 'ready') return device();
+    if (HQ.state !== 'ready') { if (S.set.hq && HQ.state === 'off') hqStart(); return device(); }
     let done = false; const t = setTimeout(() => { if (!done) { done = true; device(); } }, 7000);
     hqMake(text).then(bl => { if (done || id !== sayId) return; done = true; clearTimeout(t); playBlobUrl(URL.createObjectURL(bl), text, id, device); }).catch(() => { if (!done) { done = true; clearTimeout(t); device(); } });
   });
@@ -618,7 +650,7 @@ function bookSay(i) {
   clearTimeout(bkV); stopAudio();
   bkV = setTimeout(() => {
     if (tab !== 'book' || Z || bkI !== i || !WORDS[i]) return; autoSay(WORDS[i].w);
-    for (const e of [WORDS[i + 1], WORDS[i + 2], WORDS[i - 1]]) if (e) { const r = recSrc(e.w); if (r) getBlob(r).catch(() => {}); else hqPrefetch([e.w]); }
+    for (const e of [WORDS[i + 1], WORDS[i + 2], WORDS[i + 3], WORDS[i - 1]]) if (e) { const r = recSrc(e.w); if (r) getBlob(r).catch(() => {}); else hqPrefetch([e.w]); }
   }, 220);
 }
 const bkMean = m => String(m).replace(/(^|[；;，,]\s*)(?=[をにとへ](?!おい|じ込)[^；;，,])/g, '$1〜');
@@ -1020,9 +1052,9 @@ function renderSettings() {
       <div class="row"><label for="v-sel">声</label><select id="v-sel" style="max-width:60%"><option value="rec">高品質の男性の声（Michael）</option>${vs.map(v => `<option value="v:${esc(v.name)}">${esc(v.name.replace(/Microsoft |Online |\(Natural\)/g, '').trim())}${MALE.test(v.name) ? '（男性）' : ''}</option>`).join('')}</select></div>
       <div class="row"><label for="v-rate">速さ</label><select id="v-rate">${[[0.7, 'ゆっくり'], [0.9, 'ふつう'], [1.1, '少し速い']].map(([v, t]) => `<option value="${v}" ${Math.abs((S.set.rate || 0.9) - v) < .01 ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div class="row"><span class="grow">試しに聞く</span><button class="btn sm" id="v-test">${ic('volume-2')}produce</button><button class="btn sm" id="v-test2">${ic('volume-2')}explore</button></div>
-      <div class="row"><div class="grow">全部の単語を高品質の声にする<div class="sub small" id="hq-status">${hqStatusText()}</div></div><button class="btn sm pri" id="hq-go" ${HQ.state === 'loading' ? 'disabled' : ''}>${HQ.state === 'ready' ? '使えます' : 'ダウンロード（約90MB）'}</button></div>
-      <div class="row"><div class="grow">全部の単語の音声を先に作る<div class="sub small" id="hq-bulk">オフラインでも鳴るように、端末に保存しておきます</div></div><button class="btn sm" id="hq-all" ${HQ.state === 'ready' ? '' : 'disabled'}>${HQ.bulk ? 'とめる' : '作る'}</button></div>
-    </div><div class="foot">苦手単語とその例文は、前もって録音した声で読みます。ほかの単語と例文は、ダウンロードした高品質の声をこの端末の中で動かして作ります（最初の1回だけダウンロード。Wi-Fiがおすすめ）。準備ができるまでは端末の英語の声で読みます。</div></div>
+      <div class="row"><div class="grow">音声を全部保存する<div class="sub small" id="off-msg" role="status">確認しています…</div></div><button class="btn sm pri" id="off-go">${OFF.run ? 'とめる' : '保存'}</button></div>
+      <div class="row"><div class="grow">録音がない分も同じ声にする<div class="sub small" id="hq-status">${hqStatusText()}</div></div><button class="btn sm" id="hq-go" ${HQ.state === 'loading' ? 'disabled' : ''}>${HQ.state === 'ready' ? '使えます' : 'ダウンロード（約90MB）'}</button></div>
+    </div><div class="foot">単語と、このアプリの例文は、前もって録音した声で鳴ります。「保存」を押しておくと、ネットなしでもすぐ鳴ります（Wi-Fiがおすすめ）。録音がない一部の単語と、ネットから取った例文は、端末の英語の声で読みます。それも同じ声にしたいときだけ、下の「ダウンロード」を押してください。</div></div>
     <div class="group"><h2>この端末への保存</h2><div class="card">
       <div class="row"><div class="grow">この端末に自動で保存<div class="sub small" id="d-when"></div></div><span class="ok">${ic('circle-check')}</span></div>
       <div class="row"><div class="grow">消えにくくする<div class="sub small" id="d-pmsg">確認しています…</div></div><button class="btn sm hide" id="d-persist">オンにする</button></div>
@@ -1051,15 +1083,9 @@ function renderSettings() {
   $('v-rate').onchange = () => { S.set.rate = +$('v-rate').value; save(); say('produce'); };
   $('v-test').onclick = () => say('produce');
   $('v-test2').onclick = () => say('explore');
-  $('hq-go').onclick = () => { if (HQ.state === 'ready') return say('explore'); if (HQ.state === 'error') { HQ.worker = null; HQ.state = 'off'; } S.set.hq = true; save(); hqStart(); hqUI(); };
-  $('hq-all').onclick = () => {
-    if (HQ.bulk) { HQ.bulk.stop = true; return; }
-    const list = WORDS.map(e => e.w).filter(w => !recSrc(w)); const job = HQ.bulk = { stop: false, i: 0 }; $('hq-all').textContent = 'とめる';
-    (async () => {
-      for (const w of list) { if (job.stop) break; try { await hqMake(w); } catch (e) {} job.i++; const el = $('hq-bulk'); if (el) el.textContent = `${job.i} / ${list.length}語 できました`; }
-      HQ.bulk = null; const b = $('hq-all'); if (b) b.textContent = '作る'; toast(job.stop ? '途中でとめました（できた分は保存済み）' : '全部の単語の音声ができました');
-    })();
-  };
+  $('hq-go').onclick = () => { if (HQ.state === 'off' && S.set.hq) toast('準備しています…'); if (HQ.state === 'ready') return say('explore'); if (HQ.state === 'error') { HQ.worker = null; HQ.state = 'off'; } S.set.hq = true; save(); hqStart(); hqUI(); };
+  $('off-go').onclick = () => { if (OFF.run) { OFF.stop = true; S.set.off = false; save(); return; } S.set.off = true; save(); askPersist(); offRun(); };
+  offShow();
   $('w-open').onclick = () => { $('w-box').classList.remove('hide'); $('w-text').focus(); };
   if ($('w-clear')) $('w-clear').onclick = async () => { try { localStorage.removeItem(WKEY); } catch (e) {} try { await kv.del('words'); } catch (e) {} location.reload(); };
   $('w-pick').onchange = () => { const f = $('w-pick').files[0]; if (f) f.text().then(t => { $('w-text').value = t; $('w-msg').textContent = 'ファイルを読みました。「このリストを使う」を押してください'; }); };
@@ -1401,7 +1427,7 @@ try { speechSynthesis.addEventListener('voiceschanged', () => { if (tab === 'set
 let lastDay = today();
 setInterval(() => { if (today() !== lastDay) { lastDay = today(); if (!Z) render(); } }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== lastDay) { lastDay = today(); if (!Z) render(); } });
-if (S.set.hq) hqStart();
+if (S.set.off) hasReady.then(() => setTimeout(() => offRun(true), 3000));   // 前に「保存」を押していたら、増えた分もあとから静かに保存
 route();
 startKv();
 for (const ev of ['pagehide', 'visibilitychange']) addEventListener(ev, () => { if (ev === 'pagehide' || document.hidden) { saveKv(); if (syFirst) syncNow(); } else { upCheck(); if (SY && kvOn && Date.now() - (SY.at || 0) > 20000) syncNow(); } });
