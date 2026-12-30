@@ -100,7 +100,7 @@ async function startKv() {   // 起動時：2か所を比べて、足りない�
 //  ID でそろえる（預ける・取り出す）。中身のやりとりは cloud.js
 // =====================================================================
 const IKEY = 'w1900-id-v1';
-// SY = { id, rev：最後にそろえた記録の版, wt：単語リストの版, wd：単語リストをこの端末で変えた, at：最後にそろえた時刻, gone }
+// SY = { id, pw, rev：最後にそろえた記録の版, wt：単語リストの版, wd：単語リストをこの端末で変えた, at：最後にそろえた時刻, gone }
 let SY = (() => { try { return JSON.parse(localStorage.getItem(IKEY) || 'null'); } catch (e) { return null; } })();
 let syBase = null, syBusy = false, syAgain = false, syT = 0, syFirst = 0, syMsg = '', syRun = Promise.resolve();
 const syKeep = () => { const j = SY ? JSON.stringify(SY) : null; try { j ? localStorage.setItem(IKEY, j) : localStorage.removeItem(IKEY); } catch (e) {} if (kvOn) (j ? kv.set('sync', j) : kv.del('sync')).catch(() => {}); };
@@ -138,12 +138,13 @@ function syncNow(manual) {
   clearTimeout(syT); syFirst = 0; syBusy = true; sySay('そろえています…');
   return (syRun = syncOnce(manual).then(() => {
     if (!SY) return; SY.at = Date.now(); delete SY.gone; syKeep(); sySay(''); const el = $('y-at'); if (el) el.textContent = hm(SY.at);
-  }, e => { if (e && e.code === 'gone') { SY.gone = true; syKeep(); sySay('預けたデータが見つかりません。「今すぐそろえる」で、この端末のデータをもう一度預けます'); return; } sySay(syErr(e)); if (e && e.code === 'changed') syAgain = true; })
+  }, e => { if (e && e.message === 'stopped') return; if (e && e.code === 'moved') { SY = null; syBase = null; syMsg = '別の端末でIDが変わりました。新しいIDとパスワードで取り出してください'; syKeep(); toast('IDが変わりました。設定で入れ直してください'); if (tab === 'settings' && !Z) render(); return; }
+    if (e && e.code === 'gone') { SY.gone = true; syKeep(); sySay('預けたデータが見つかりません。「今すぐそろえる」で、この端末のデータをもう一度預けます'); return; } sySay(syErr(e)); if (e && e.code === 'changed') syAgain = true; })
     .finally(() => { syBusy = false; if (syAgain) { syAgain = false; syncSoon(); } }));
 }
 async function syncOnce(manual, take) {   // take：この端末ではじめて取り出すとき
-  const id = SY.id, k = await window.CLOUD.open(id), h = await k.head(), stop = () => { if (!SY || SY.id !== id) throw new Error('stopped'); };
-  stop(); if (!h && SY.rev && !manual) throw Object.assign(new Error(), { code: 'gone' });
+  const me = SY, k = await window.CLOUD.open(me.id, me.pw), h = await k.head(), stop = () => { if (SY !== me) throw new Error('stopped'); };
+  stop(); if (h && h.moved) throw Object.assign(new Error(), { code: 'moved' }); if (!h && SY.rev && !manual) throw Object.assign(new Error(), { code: 'gone' });
   const nh = { v: 1, s: h && h.s, w: h && h.w }; let up = false, reload = false;
   // 単語リスト
   if (h && h.w && h.w.g !== SY.wt && (!SY.wd || take)) {
@@ -164,6 +165,10 @@ async function syncOnce(manual, take) {   // take：この端末ではじめて�
   await kv.set('syncBase', JSON.stringify(syBase)).catch(() => {}); syKeep();
   if (reload) { await saveKv(); SY.at = Date.now(); syKeep(); setTimeout(() => location.reload(), 300); }
 }
+// IDとパスワードの入力欄（作る・取り出す・変えるで共通）
+const idForm = btns => `<form id="y-form" autocomplete="on"><label class="field" for="y-in">ID（好きな名前・3文字以上）</label><input id="y-in" name="username" autocapitalize="off" autocorrect="off" autocomplete="username" spellcheck="false" maxlength="60" class="wide">
+  <label class="field" for="y-ps" style="margin-top:12px">パスワード（6文字以上）</label><div class="flex" style="flex-wrap:nowrap"><input id="y-ps" name="password" type="password" autocapitalize="off" autocorrect="off" autocomplete="current-password" spellcheck="false" maxlength="100" style="flex:1;min-width:0"><button class="btn sm" type="button" id="y-eye" style="min-height:44px">見る</button></div>
+  <div class="flex" style="margin-top:12px">${btns}</div></form>`;
 const hm = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 // ブラウザに「勝手に消さないで」と頼む（断られることもある）
 async function askPersist() { try { return (await navigator.storage.persisted()) || (await navigator.storage.persist()); } catch (e) { return null; } }
@@ -981,12 +986,15 @@ function renderSettings() {
   const vs = enVoices();
   el.innerHTML = `<h1>設定</h1>
     <div class="group"><h2>ID（どの端末からでも取り出す）</h2><div class="card">
-      ${SY ? `<div class="pad"><div class="sub small">あなたのID</div><div class="myid" id="y-id">${esc(SY.id)}</div><div class="flex"><button class="btn sm pri" id="y-copy">${ic('copy')}コピー</button><button class="btn sm" id="y-now">今すぐそろえる</button></div><p class="sub small" style="margin:12px 0 0">自動でそろえています（最後 <span id="y-at">${SY.at ? hm(SY.at) : 'まだ'}</span>）</p><p class="small warn" id="y-msg" role="status" style="margin:4px 0 0">${esc(syMsg)}</p></div>
-      <div class="row"><div class="grow">この端末からIDを外す<div class="sub small">預けたデータと、この端末のデータは残ります</div></div><button class="btn sm" id="y-off">外す</button></div>
+      ${SY ? `<div class="pad"><div class="sub small">あなたのID</div><div class="myid" id="y-id">${esc(SY.id)}</div>
+        ${SY.pw ? `<div class="sub small">パスワード</div><div class="flex" style="margin:4px 0 12px"><span class="myid" id="y-pw" style="margin:0">••••••••</span><button class="btn sm" id="y-show">見る</button></div>` : ''}
+        <div class="flex">${SY.pw ? '' : `<button class="btn sm pri" id="y-copy">${ic('copy')}コピー</button>`}<button class="btn sm" id="y-now">今すぐそろえる</button></div><p class="sub small" style="margin:12px 0 0">自動でそろえています（最後 <span id="y-at">${SY.at ? hm(SY.at) : 'まだ'}</span>）</p><p class="small warn" id="y-msg" role="status" style="margin:4px 0 0">${esc(syMsg)}</p></div>
+      <div class="row" style="border-top:1px solid var(--sep)"><div class="grow">${SY.pw ? 'IDとパスワードを変える' : '好きなIDに変える'}<div class="sub small">ほかの端末では、新しいIDで取り出し直します</div></div><button class="btn sm ${SY.pw ? '' : 'pri'}" id="y-chg">変える</button></div>
+      <div class="pad hide" id="y-cbox" style="border-top:1px solid var(--sep)">${idForm('<button class="btn sm pri" type="submit" id="y-chgo">これに変える</button>')}</div>
+      <div class="row" style="border-top:1px solid var(--sep)"><div class="grow">この端末からIDを外す<div class="sub small">預けたデータと、この端末のデータは残ります</div></div><button class="btn sm" id="y-off">外す</button></div>
       <div class="row"><div class="grow warn">預けたデータを消す<div class="sub small">この端末のデータは残ります</div></div><button class="btn sm bad" id="y-del">消す</button></div>`
-      : `<div class="row"><div class="grow">はじめて使う<div class="sub small">IDを作って、この端末のデータを預けます</div></div><button class="btn sm pri" id="y-new">IDを作る</button></div>
-      <div class="pad" style="border-top:1px solid var(--sep)"><label class="field" for="y-in">もうIDがある（ほかの端末で作った）</label><div class="flex" style="margin-top:4px"><input id="y-in" placeholder="XXXX-XXXX-XXXX-XXXX" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" style="flex:1 1 250px;font-weight:800"><button class="btn sm" id="y-get" style="min-height:44px">取り出す</button></div><p class="small warn" id="y-msg" role="status" style="margin:8px 0 0">${esc(syMsg)}</p></div>`}
-    </div><div class="foot">${SY ? 'ほかの端末で「設定 → ID」を開き、このIDを入れると、単語リスト・記録・苦手が出てきます。IDを知っている人はだれでも見たり変えたりできるので、人に教えないでください。なくすと取り出せないので、スクショかメモを残してください。' : '単語リスト・記録・苦手・設定を、IDひとつでどの端末からでも取り出せます。'}データは暗号にしてから、外部の無料サービス（MantleDB）に預けます。</div></div>
+      : `<div class="pad">${idForm('<button class="btn sm pri" type="submit" id="y-new">新しく作る</button><button class="btn sm" type="button" id="y-get">取り出す</button>')}<p class="small warn" id="y-msg" role="status" style="margin:8px 0 0">${esc(syMsg)}</p></div>`}
+    </div><div class="foot">${SY ? `ほかの端末で「設定 → ID」を開き、${SY.pw ? '同じIDとパスワード' : 'このID'}を入れて「取り出す」を押すと、単語リスト・記録・苦手が出てきます。${SY.pw ? 'パスワードを忘れると取り出せないので、メモを残してください。' : 'IDを知っている人はだれでも見られるので、人に教えないでください。'}` : '好きなIDとパスワードを決めて「新しく作る」。ほかの端末では、同じものを入れて「取り出す」。単語リスト・記録・苦手・設定が出てきます。ほかのサイトで使っているパスワードは入れないでください。前に作った16文字のIDは、パスワードを空のままで「取り出す」を押してください。'}データは暗号にしてから、外部の無料サービス（MantleDB）に預けます。</div></div>
     <div class="group"><h2>テストとプラン</h2><div class="card">
       <div class="row"><label for="p-test">テストの日</label><input id="p-test" type="date" value="${esc(P.test)}"></div>
       <div class="row"><label>範囲</label><input id="p-a" type="number" inputmode="numeric" value="${P.from}" aria-label="範囲のはじめ"><span class="sub">〜</span><input id="p-b" type="number" inputmode="numeric" value="${P.to}" aria-label="範囲のおわり"></div>
@@ -1068,26 +1076,46 @@ function renderSettings() {
   const pmsg = (on, asked) => { if (!$('d-pmsg')) return; $('d-pmsg').textContent = on ? 'オンになっています' : on === null ? 'このブラウザでは設定できません。ときどきバックアップを保存してください' : asked ? 'ブラウザに断られました。ホーム画面に追加して使うと、オンにできることがあります' : 'ブラウザが古いデータを片づけるときに、消されにくくします'; $('d-persist').classList.toggle('hide', on !== false); };
   (navigator.storage && navigator.storage.persisted ? navigator.storage.persisted() : Promise.resolve(null)).then(v => pmsg(v), () => pmsg(null));
   $('d-persist').onclick = () => askPersist().then(v => pmsg(v, true));
+  const eye = (btn, f) => { if ($(btn)) $(btn).onclick = () => { const on = $(btn).textContent === '見る'; $(btn).textContent = on ? '隠す' : '見る'; f(on); }; };
+  eye('y-eye', on => { $('y-ps').type = on ? 'text' : 'password'; });
+  eye('y-show', on => { $('y-pw').textContent = on ? SY.pw : '••••••••'; });
+  const net = e => e && e.code === 'offline' ? 'つながりませんでした。ネットを確かめて、もう一度押してください' : syErr(e);
   if (SY) {
-    $('y-copy').onclick = () => { const pick = () => { const r = document.createRange(); r.selectNodeContents($('y-id')); const g = getSelection(); g.removeAllRanges(); g.addRange(r); toast('選択したので、コピーしてください'); }; navigator.clipboard ? navigator.clipboard.writeText(SY.id).then(() => toast('IDをコピーしました'), pick) : pick(); };
+    if ($('y-copy')) $('y-copy').onclick = () => { const pick = () => { const r = document.createRange(); r.selectNodeContents($('y-id')); const g = getSelection(); g.removeAllRanges(); g.addRange(r); toast('選択したので、コピーしてください'); }; navigator.clipboard ? navigator.clipboard.writeText(SY.id).then(() => toast('IDをコピーしました'), pick) : pick(); };
     $('y-now').onclick = () => { const b = $('y-now'); b.disabled = true; syncNow(true).then(() => { if ($('y-now')) $('y-now').disabled = false; if (!syMsg) toast('そろえました'); }); };
-    $('y-off').onclick = () => { const b = $('y-off'); if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'もう一度押す'; toast('IDをメモしましたか？ なくすと取り出せません'); return; } SY = null; syBase = null; syMsg = ''; syKeep(); render(); toast('この端末からIDを外しました'); };
-    $('y-del').onclick = async () => { const b = $('y-del'); if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'もう一度押すと消えます'; return; } b.disabled = true; const id = SY.id; try { SY.gone = true; await syRun; await (await window.CLOUD.open(id)).wipe(); SY = null; syBase = null; syMsg = ''; syKeep(); render(); toast('預けたデータを消しました'); } catch (e) { delete SY.gone; b.disabled = false; sySay('消せませんでした。ネットにつながっているか確かめてください'); } };
-  } else {
-    $('y-new').onclick = async () => {
-      const b = $('y-new'); b.disabled = true; b.textContent = '預けています…'; syMsg = '';
-      try { SY = { id: window.CLOUD.newId(), rev: '', wt: '' }; syBase = null; syBusy = true; await syncOnce(true); SY.at = Date.now(); syKeep(); render(); toast('IDを作りました'); }
-      catch (e) { SY = null; syKeep(); syMsg = e && e.code === 'offline' ? 'つながりませんでした。ネットを確かめて、もう一度押してください' : syErr(e); render(); } finally { syBusy = false; }
-    };
-    const get = async () => {
-      const v = $('y-in').value, b = $('y-get'); if (!window.CLOUD.valid(v)) return sySay('IDは英数字16文字です。もう一度確かめてください');
-      b.disabled = true; sySay('探しています…');
+    $('y-chg').onclick = () => { $('y-cbox').classList.toggle('hide'); if (!$('y-cbox').classList.contains('hide')) $('y-in').focus(); };
+    $('y-form').onsubmit = async ev => {   // IDを変える：今の分をそろえる → 新しい場所に預ける → 前の場所を片づける
+      ev.preventDefault(); const id = $('y-in').value.trim(), pw = $('y-ps').value, bad = window.CLOUD.check(id, pw); if (bad) return sySay(bad);
+      const b = $('y-chgo'), old = SY; b.disabled = true; b.textContent = '変えています…'; sySay('');
       try {
-        const id = window.CLOUD.show(v); if (!(await (await window.CLOUD.open(id)).head())) { b.disabled = false; return sySay('このIDのデータが見つかりません。文字を確かめてください'); }
-        SY = { id, rev: '', wt: '' }; syBase = null; syBusy = true; await syncOnce(true, true); SY.at = Date.now(); syMsg = ''; syKeep(); toast('取り出しました'); if (!Z) render();
-      } catch (e) { SY = null; syKeep(); b.disabled = false; sySay(e && e.code === 'offline' ? 'つながりませんでした。ネットを確かめてください' : syErr(e)); } finally { syBusy = false; }
+        const nk = await window.CLOUD.open(id, pw), nh = await nk.head(); if (nh && !nh.moved) { b.disabled = false; b.textContent = 'これに変える'; return sySay('このIDとパスワードはもう使われています。どちらかを変えてください'); }
+        await syncNow(true); if (SY !== old) return; if (syMsg && !old.gone) throw Object.assign(new Error(), { code: 'offline' });
+        const ob = syBase; SY = { id, pw, rev: '', wt: '' }; syBase = null; syBusy = true;
+        try { await syncOnce(true); } catch (e) { SY = old; syBase = ob; syKeep(); throw e; } finally { syBusy = false; }
+        SY.at = Date.now(); syMsg = ''; syKeep(); render(); toast('IDを変えました');
+        window.CLOUD.open(old.id, old.pw).then(k => k.wipe(true)).catch(() => {});
+      } catch (e) { b.disabled = false; b.textContent = 'これに変える'; sySay(net(e)); }
     };
-    $('y-get').onclick = get; $('y-in').onkeydown = ev => { if (ev.key === 'Enter' && !ev.isComposing) get(); };
+    $('y-off').onclick = () => { const b = $('y-off'); if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'もう一度押す'; toast(SY.pw ? 'IDとパスワードを覚えていますか？' : 'IDをメモしましたか？ なくすと取り出せません'); return; } SY = null; syBase = null; syMsg = ''; syKeep(); render(); toast('この端末からIDを外しました'); };
+    $('y-del').onclick = async () => { const b = $('y-del'); if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'もう一度押すと消えます'; return; } b.disabled = true; const me = SY; try { me.gone = true; await syRun; await (await window.CLOUD.open(me.id, me.pw)).wipe(); SY = null; syBase = null; syMsg = ''; syKeep(); render(); toast('預けたデータを消しました'); } catch (e) { delete me.gone; b.disabled = false; sySay('消せませんでした。ネットにつながっているか確かめてください'); } };
+  } else {
+    const lock = on => { $('y-new').disabled = $('y-get').disabled = on; };
+    $('y-form').onsubmit = async ev => {
+      ev.preventDefault(); const id = $('y-in').value.trim(), pw = $('y-ps').value, bad = window.CLOUD.check(id, pw); if (bad) return sySay(bad);
+      lock(true); sySay('預けています…');
+      try {
+        const h = await (await window.CLOUD.open(id, pw)).head(); if (h && !h.moved) { lock(false); return sySay('このIDとパスワードのデータはもうあります。「取り出す」を押してください'); }
+        SY = { id, pw, rev: '', wt: '' }; syBase = null; syBusy = true; if (h) await (await window.CLOUD.open(id, pw)).wipe(); await syncOnce(true); SY.at = Date.now(); syMsg = ''; syKeep(); render(); toast('IDを作りました');
+      } catch (e) { SY = null; syKeep(); lock(false); sySay(net(e)); } finally { syBusy = false; }
+    };
+    $('y-get').onclick = async () => {
+      const id = $('y-in').value.trim(), pw = $('y-ps').value, auto = !pw && window.CLOUD.valid(id); if (!id) return sySay('IDを入れてください'); if (!pw && !auto) return sySay('パスワードを入れてください');
+      lock(true); sySay('探しています…');
+      try {
+        const h = await (await window.CLOUD.open(id, pw)).head(); if (!h || h.moved) { lock(false); return sySay(h ? 'このIDは別のIDに変わっています。新しいほうを入れてください' : auto ? 'このIDのデータが見つかりません。文字を確かめてください' : 'IDかパスワードが違うようです。もう一度確かめてください'); }
+        SY = auto ? { id: window.CLOUD.show(id), rev: '', wt: '' } : { id, pw, rev: '', wt: '' }; syBase = null; syBusy = true; await syncOnce(true, true); SY.at = Date.now(); syMsg = ''; syKeep(); toast('取り出しました'); if (!Z) render();
+      } catch (e) { SY = null; syKeep(); lock(false); sySay(net(e)); } finally { syBusy = false; }
+    };
   }
   $('d-exp').onclick = async () => {
     const name = `tango1900-backup-${today()}.json`, file = new File([packAll()], name, { type: 'application/json' });
