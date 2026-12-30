@@ -323,7 +323,7 @@ async function audGet(src, tries = 3) {
     await new Promise(r => setTimeout(r, 600 * (i + 1) ** 2));
   }
 }
-// 全部の録音を端末に保存する（12個ずつ同時に）。途中でやめても、できた分は残る
+// 全部の録音を端末に保存する（64個ずつ同時に）。途中でやめても、できた分は残る
 const OFF = { run: false, stop: false, n: 0, all: 0, bad: 0 };
 const offList = () => { const o = new Set(); for (const e of WORDS) { const r = recSrc(e.w); if (r) o.add(r); const k = lc(e.w), x = EX[k] && EX[k].ex && EX[k].ex[0] ? EX[k].ex[0].en : NOTES[k] && NOTES[k].en, y = x && recSrc(x); if (y) o.add(y); } return [...o]; };
 async function offLeft() { const c = await audBox(); if (!c) return null; const have = new Set((await c.keys()).map(r => new URL(r.url).pathname)), l = offList(); return { all: l.length, left: l.filter(u => !have.has(new URL(u, location.href).pathname)) }; }
@@ -332,7 +332,7 @@ async function offRun(quiet) {
   if (OFF.run) return; OFF.run = true; OFF.stop = false; OFF.bad = 0; await hasReady;
   const q = await offLeft(); if (!q) { OFF.run = false; return offMsg('このブラウザでは保存できません'); }
   OFF.all = q.all; OFF.n = q.all - q.left.length; const left = q.left.slice(), t0 = Date.now(); offMsg(`${OFF.n} / ${OFF.all}`);
-  await Promise.all(Array.from({ length: quiet ? 4 : 12 }, async () => { while (left.length && !OFF.stop && OFF.bad < 30) { const u = left.shift(); try { await audGet(u); OFF.n++; } catch (e) { OFF.bad++; } offMsg(`保存しています ${OFF.n} / ${OFF.all}`); } }));
+  await Promise.all(Array.from({ length: quiet ? 6 : 64 }, async () => { while (left.length && !OFF.stop && OFF.bad < 30) { const u = left.shift(); try { await audGet(u); OFF.n++; } catch (e) { OFF.bad++; } offMsg(`保存しています ${OFF.n} / ${OFF.all}`); } }));
   OFF.run = false; const done = OFF.n >= OFF.all; offShow(); if (!quiet) toast(done ? `全部保存しました（${Math.max(1, Math.round((Date.now() - t0) / 1000))}秒）` : OFF.stop ? 'とめました（保存した分は残っています）' : '一部を保存できませんでした。もう一度「保存」を押してください');
 }
 async function offShow() {
