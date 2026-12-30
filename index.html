@@ -21,6 +21,7 @@
 <main>
   <section class="screen" id="s-home"></section>
   <section class="screen hide" id="s-learn"></section>
+  <section class="screen hide" id="s-book"></section>
   <section class="screen hide" id="s-weak"></section>
   <section class="screen hide" id="s-stats"></section>
   <section class="screen hide" id="s-settings"></section>
@@ -29,6 +30,7 @@
 <nav class="tabbar" aria-label="メニュー" id="tabbar">
   <button data-tab="home" aria-current="page"><span id="ti-home"></span>ホーム<span class="badge hide" id="badge-home"></span></button>
   <button data-tab="learn"><span id="ti-learn"></span>学習</button>
+  <button data-tab="book"><span id="ti-book"></span>単語帳</button>
   <button data-tab="weak"><span id="ti-weak"></span>苦手</button>
   <button data-tab="stats"><span id="ti-stats"></span>記録</button>
   <button data-tab="settings"><span id="ti-settings"></span>設定</button>
@@ -41,8 +43,9 @@
 <script src="examples.js"></script>
 <script src="etym.js"></script>
 <script src="origins.js"></script>
+<script src="notes.js"></script>
 <script>
-{const m={home:'house',learn:'graduation-cap',weak:'bookmark',stats:'chart-column',settings:'settings'};for(const k in m){const el=document.getElementById('ti-'+k);if(el)el.outerHTML=window.icon(m[k])}}
+{const m={home:'house',learn:'graduation-cap',book:'book-open',weak:'bookmark',stats:'chart-column',settings:'settings'};for(const k in m){const el=document.getElementById('ti-'+k);if(el)el.outerHTML=window.icon(m[k])}}
 </script>
 <script src="app.js"></script>
 </body>

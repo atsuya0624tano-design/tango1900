@@ -47,7 +47,7 @@ main{max-width:720px;margin:0 auto;padding:calc(12px + var(--safe-t)) 16px calc(
 .screen>.lead{margin:-6px 4px 14px;color:var(--sub);font-size:15px;font-weight:600}
 
 /* ---------- タブバー ---------- */
-.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--tab);border-top:1px solid var(--sep);padding:6px 6px calc(6px + var(--safe-b));display:grid;grid-template-columns:repeat(5,minmax(0,1fr));-webkit-backdrop-filter:saturate(1.6) blur(20px);backdrop-filter:saturate(1.6) blur(20px)}
+.tabbar{--n:6;position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--tab);border-top:1px solid var(--sep);padding:6px 6px calc(6px + var(--safe-b));display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));-webkit-backdrop-filter:saturate(1.6) blur(20px);backdrop-filter:saturate(1.6) blur(20px)}
 .tabbar button{background:none;border:0;display:flex;flex-direction:column;align-items:center;gap:2px;min-height:50px;font-size:11px;font-weight:700;color:var(--sub);cursor:pointer;position:relative;border-radius:10px}
 .tabbar button[aria-current=page]{color:var(--blue)}
 .tabbar .badge{position:absolute;top:2px;left:calc(50% + 6px);background:var(--red-bg);color:#fff;font-size:11px;font-weight:800;min-width:18px;height:18px;border-radius:9px;padding:0 5px;display:flex;align-items:center;justify-content:center}
@@ -193,3 +193,49 @@ textarea{width:100%;font-size:14px;font-family:ui-monospace,Menlo,monospace}
 .info .flow li{display:flex;gap:8px}
 .info .flow .ar{color:var(--sub);flex:none}
 .info .flow .now{font-weight:900;color:var(--blue)}
+
+/* ---------- 単語帳 ----------
+   間隔は 4 / 8 / 12 / 16 / 24 の段階、押せる範囲は Apple HIG の 44px 以上 */
+.vh{position:absolute!important;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0!important}
+#s-book{position:fixed;left:0;right:0;top:0;bottom:calc(63px + var(--safe-b));display:flex;flex-direction:column;gap:12px;padding:calc(12px + var(--safe-t)) 0 12px}
+@media(min-width:900px){#s-book{bottom:84px}}
+.bk-top{display:flex;gap:8px;align-items:center;width:100%;max-width:720px;margin:0 auto;padding:0 16px}
+.bk-search{flex:1;position:relative;display:flex;align-items:center}
+.bk-search>svg{position:absolute;left:12px;width:20px;height:20px;color:var(--sub);pointer-events:none}
+.bk-search input{width:100%;min-height:44px;padding:8px 44px 8px 40px;border:0;background:var(--fill);border-radius:12px}
+.bk-search input::placeholder{color:var(--sub);opacity:1}
+.bk-search .icon-btn{position:absolute;right:0;color:var(--sub)}
+.bk-top .btn{min-height:44px;flex:none}
+.bk-note{margin:0 auto;padding:0 16px;width:100%;max-width:720px}
+.bk-pages{--pw:min(100vw - 48px,440px);flex:1;min-height:0;display:flex;gap:12px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;padding:0 calc((100vw - var(--pw))/2);scrollbar-width:none}
+.bk-pages::-webkit-scrollbar{display:none}
+.bk-pages:focus-visible{outline:none}
+.bk-page{flex:0 0 var(--pw);height:100%;overflow-y:auto;overscroll-behavior-y:contain;scroll-snap-align:center;scroll-snap-stop:always;border-radius:20px;padding:12px 16px 24px}
+.bk-page header{display:flex;align-items:center;gap:8px;min-height:44px}
+.bk-page header .grow{flex:1}
+.bk-page header .no{font-size:15px;font-weight:800;color:var(--sub);font-variant-numeric:tabular-nums}
+.bk-page h2{font-size:34px;line-height:41px;font-weight:900;margin:4px 0 4px;overflow-wrap:anywhere}
+.bk-page .mean{font-size:20px;line-height:1.5;font-weight:800;margin:0}
+.bk-page section{margin-top:24px}
+.bk-page h3,.bk-page h3:first-child{margin:0 0 8px;font-size:13px;line-height:18px}
+.bk-page p{margin:0}
+.bk-page .rare{margin-top:16px;background:var(--lv1-bg);border-radius:12px;padding:12px 16px}
+.bk-page .rare h3{color:var(--ink);margin-bottom:4px}
+.bk-page .rare ul{margin:0;padding:0;list-style:none;font-weight:800;font-size:16px;line-height:1.5}
+.bk-page .rare li+li{margin-top:4px}
+.bk-page .en .icon-btn{width:44px;height:44px;margin:-10px 0 -10px 0}
+.bk-page .ja{margin-top:4px}
+.bk-page .use{font-weight:600;font-size:16px;line-height:1.6}
+.bk-page .src{margin-top:4px}
+.bk-nav{display:flex;align-items:center;justify-content:center;gap:16px}
+.bk-nav span{min-width:112px;text-align:center;font-weight:800;font-variant-numeric:tabular-nums}
+.bk-nav .icon-btn:disabled{opacity:.4;cursor:default}
+.bk-list{flex:1;min-height:0;overflow-y:auto;width:100%;max-width:720px;margin:0 auto;padding:0 16px 12px}
+.bk-list .cnt{margin:0 16px 8px}
+.bk-list .row{width:100%;background:none;border:0;text-align:left;cursor:pointer;color:var(--ink);content-visibility:auto;contain-intrinsic-size:auto 68px}
+.bk-list .row+.row{border-top:1px solid var(--sep)}
+.bk-list .no{width:3em;flex:none;color:var(--sub);font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+.bk-list .dot{margin-right:0}
+.bk-list b{display:block;font-weight:800;line-height:22px}
+.bk-list .grow span{display:block;color:var(--sub);font-size:14px;line-height:20px;font-weight:600}
+.bk-none{padding:24px 16px;text-align:center}

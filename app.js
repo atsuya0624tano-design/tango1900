@@ -472,7 +472,7 @@ function readRange(a, b) { let x = clampN(num(a, MINN)), y = clampN(num(b, MAXN)
 // =====================================================================
 //  画面の切り替え（タブ）
 // =====================================================================
-const TABS = ['home', 'learn', 'weak', 'stats', 'settings'];
+const TABS = ['home', 'learn', 'book', 'weak', 'stats', 'settings'];
 let tab = 'home', learnSeg = 'new';
 function route() {
   const h = location.hash.replace('#', '');
@@ -486,9 +486,122 @@ function go(t, seg) { if (seg) learnSeg = seg; if (location.hash === '#' + t) ro
 function render() {
   const due = dueList().length, b = $('badge-home');
   b.textContent = due > 99 ? '99+' : due; b.classList.toggle('hide', !due);
-  ({ home: renderHome, learn: renderLearn, weak: renderWeak, stats: renderStats, settings: renderSettings })[tab]();
+  ({ home: renderHome, learn: renderLearn, book: renderBook, weak: renderWeak, stats: renderStats, settings: renderSettings })[tab]();
   if (window.lucideFill) window.lucideFill();
 }
+
+// =====================================================================
+//  単語帳（1語1ページ。横にめくる・検索・一覧）
+// =====================================================================
+const NOTES = window.NOTES || {};
+let bkQ = '', bkList = false, bkI = -1, bkT = 0, bkS = 0;
+const bkMean = m => String(m).replace(/(^|[；;，,]\s*)(?=[をにとへ](?!おい|じ込)[^；;，,])/g, '$1〜');
+const bkHl = (w, t) => {
+  const b = w.replace(/[^A-Za-z]/g, ''); if (!b || /\s/.test(w)) return esc(t);
+  const st = /e$/i.test(b) ? b.slice(0, -1) : /[^aeiou]y$/i.test(b) ? b.slice(0, -1) + '(?:y|i)' : b;
+  return esc(t).replace(new RegExp('\\b(' + st + '\\w*)', 'gi'), '<mark>$1</mark>');
+};
+// 使い方を書いていない単語：読み込んだ意味の形から、品詞と使い方の目安を出す
+function autoUse(e) {
+  const m = e.m.normalize('NFKC').split(/[;；,，]/)[0].trim().replace(/^[~〜～]\s*/, '');
+  if (/^を/.test(m)) return `他動詞。すぐ後ろに「〜を」にあたる名詞を置く（${e.w} ＋ 名詞）。`;
+  if (/^[にと].+[うくぐすつぬぶむる]$/.test(m)) return `日本語で「〜${m[0]}」となる動詞。前置詞が要るかどうかを、例文で確かめて覚える。`;
+  if (/^\([~〜～]?[^)]{0,3}[をにとでへ]\)/.test(m)) return `かっこの中（${m.match(/^\(([^)]*)\)/)[1]}）にあたる語は、前置詞を付けて続けることが多い。`;
+  if (/(的な|な|しい|ない)$/.test(m)) return `形容詞。名詞の前か、be動詞の後ろに置く。`;
+  if (/.に$/.test(m)) return `副詞。動詞・形容詞・文全体を説明する。`;
+  const d = (ONLINE[lc(e.w)] || {}).dict;
+  return d && d.pos && d.pos.length ? `${d.pos.map(p => POS[p.p] || p.p).join('・')}として使う。` : '';
+}
+function bookPage(e) {
+  const k = lc(e.w), x = EX[k], nt = NOTES[k] || {}, on = ONLINE[k], et = ONLINE['@' + k];
+  const own = x && x.ex && x.ex[0] ? x.ex[0] : nt.en ? { en: nt.en, ja: nt.ja } : null, ex = own || (on && on.ex && on.ex[0]) || null;
+  const use = [x && x.use, nt.use].filter(Boolean).join(' '), au = use ? '' : autoUse(e), wk = isWeak(e.w);
+  return `<header><span class="no">No.${e.n}</span>${lvChip(e)}<span class="grow"></span>
+      <button class="icon-btn plain" data-weak aria-pressed="${wk}" aria-label="${wk ? '苦手から外す' : '苦手に入れる'}">${ic(wk ? 'bookmark-check' : 'bookmark-plus')}</button>
+      <button class="icon-btn" data-say="${esc(e.w)}" aria-label="発音を聞く">${ic('volume-2')}</button></header>
+    <h2>${esc(e.w)}</h2>
+    <p class="mean">${esc(bkMean(e.m))}</p>
+    ${nt.rare ? `<div class="rare"><h3>点差がつく意味</h3><ul>${nt.rare.split('／').map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+    <section>${etymHTML(e, et && et.et, et ? 'ok' : navigator.onLine === false ? 'off' : 'wait')}</section>
+    <section><h3>例文</h3>${ex ? `<div class="en">${bkHl(e.w, ex.en)}<button class="icon-btn plain" data-say="${esc(ex.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(ex.ja)}</p>${own ? '' : '<p class="sub small src">例文：<a href="https://tatoeba.org" target="_blank" rel="noopener">Tatoeba</a>（CC BY 2.0 FR）</p>'}`
+      : `<p class="sub">${on && on.ex ? 'この単語の例文は見つかりませんでした。' : navigator.onLine === false || (on && !on.ex) ? '例文を取得できませんでした（ネットにつながっていないかもしれません）。' : '例文を探しています…'}</p>`}</section>
+    ${use || au ? `<section><h3>使い方</h3><p class="use">${esc(use || au)}</p>${au ? '<p class="sub small src">意味の形から自動で出した目安です</p>' : ''}</section>` : ''}`;
+}
+function bookFind(q) {
+  q = q.normalize('NFKC').trim().toLowerCase(); if (!q) return WORDS;
+  if (/^(no\.?)?\s*\d+$/.test(q)) { const d = q.replace(/\D/g, ''); return WORDS.filter(e => String(e.n).startsWith(d)).sort((a, b) => (String(b.n) === d) - (String(a.n) === d) || a.n - b.n); }
+  const a = [], b = [], c = [], en = /^[a-z]/.test(q);
+  for (const e of WORDS) {
+    const w = lc(e.w), nt = NOTES[w];
+    if (en ? w.startsWith(q) : e.m.normalize('NFKC').includes(q)) a.push(e);
+    else if (en ? w.includes(q) : false) b.push(e);
+    else if (!en && nt && nt.rare && nt.rare.normalize('NFKC').includes(q)) c.push(e);
+  }
+  if (en) a.sort((x, y) => (lc(y.w) === q) - (lc(x.w) === q) || x.n - y.n);
+  return [...a, ...b, ...c];
+}
+function renderBook() {
+  const el = $('s-book');
+  el.innerHTML = `<h1 class="vh">単語帳</h1>
+    <div class="bk-top"><div class="bk-search">${ic('search')}<input id="bk-q" type="text" inputmode="search" enterkeyhint="search" placeholder="単語・意味・番号" aria-label="単語を検索" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(bkQ)}"><button class="icon-btn plain hide" id="bk-x" aria-label="検索を消す">${ic('x')}</button></div>
+      <button class="btn sm" id="bk-mode"></button></div>
+    ${IMPORTED ? '' : '<p class="sub small bk-note">今はサンプルの単語です。<a href="#settings">設定で単語リストを読み込む</a></p>'}
+    <div class="bk-list hide" id="bk-list"></div>
+    <div class="bk-pages" id="bk-pages" tabindex="0" aria-label="単語のページ。左右にめくれます">${WORDS.map((e, i) => `<article class="info bk-page" data-i="${i}" aria-label="No.${e.n} ${esc(e.w)}"></article>`).join('')}</div>
+    <div class="bk-nav" id="bk-nav"><button class="icon-btn" id="bk-prev" aria-label="前の単語">${ic('arrow-left')}</button><span id="bk-pos" aria-live="polite"></span><button class="icon-btn" id="bk-next" aria-label="次の単語">${ic('arrow-right')}</button></div>`;
+  const pages = $('bk-pages'), list = $('bk-list'), P = pages.children;
+  const step = () => (P.length > 1 ? P[1].getBoundingClientRect().left - P[0].getBoundingClientRect().left : 1) || 1;
+  const wire = pg => {
+    const e = WORDS[+pg.dataset.i];
+    pg.querySelectorAll('[data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
+    pg.querySelector('[data-weak]').onclick = () => { if (isWeak(e.w)) { delWeak(e.w); toast('苦手から外しました'); } else { addWeak(e.w); toast('苦手に入れました'); } const t = pg.scrollTop; fill(pg, true); pg.scrollTop = t; };
+  };
+  const fill = (pg, force) => { if (!pg || (pg.firstChild && !force)) return; pg.innerHTML = bookPage(WORDS[+pg.dataset.i]); wire(pg); };
+  const show = i => {   // 今のページと前後だけ中身を入れる
+    i = Math.max(0, Math.min(P.length - 1, i));
+    const r = Math.ceil(pages.clientWidth / step() / 2) + 1;
+    for (let k = i - r; k <= i + r; k++) fill(P[k]);
+    if (i === bkI) return;
+    for (const pg of [...pages.querySelectorAll('.bk-page:not(:empty)')]) if (Math.abs(+pg.dataset.i - i) > r + 4) pg.replaceChildren();
+    if (bkI >= 0 && P[bkI]) P[bkI].scrollTop = 0;
+    bkI = i; const e = WORDS[i];
+    $('bk-pos').textContent = `${i + 1} / ${WORDS.length}`; $('bk-prev').disabled = !i; $('bk-next').disabled = i === P.length - 1;
+    clearTimeout(bkT); bkT = setTimeout(() => { S.book = e.n; save(); online(i); }, 400);
+  };
+  const online = i => {   // 書いてある例文や語源がない単語だけ、ネットで調べる
+    const e = WORDS[i], k = lc(e.w), again = () => { if (tab === 'book' && P[i] && P[i].firstChild) { const t = P[i].scrollTop; fill(P[i], true); P[i].scrollTop = t; } };
+    if (!EX[k] && !(NOTES[k] && NOTES[k].en) && !ONLINE[k]) onlineInfo(e.w).then(again).catch(() => {});
+    if (!originOf(e.w) && !ONLINE['@' + k]) etymInfo(e.w).then(again).catch(() => {});
+  };
+  const jump = i => { pages.scrollLeft = i * step(); show(i); };
+  const view = () => {
+    const l = bkList || !!bkQ.trim();
+    list.classList.toggle('hide', !l); pages.classList.toggle('hide', l); $('bk-nav').classList.toggle('hide', l);
+    $('bk-x').classList.toggle('hide', !bkQ);
+    $('bk-mode').innerHTML = bkList ? ic('book-open') + 'めくる' : ic('list') + '一覧';
+    if (!l) { const n = bkI; bkI = -1; jump(n); return; }
+    const hit = bookFind(bkQ);
+    list.innerHTML = hit.length ? `<p class="sub small cnt">${bkQ.trim() ? `${hit.length}語見つかりました` : `全部で${hit.length}語`}</p><div class="card">${hit.map(e => `<button class="row" data-n="${e.n}"><span class="no">${e.n}</span>${lvDot(e)}<span class="grow"><b>${esc(e.w)}</b><span>${esc(bkMean(e.m))}</span></span></button>`).join('')}</div>` : `<p class="sub bk-none">「${esc(bkQ.trim())}」に合う単語はありません。つづりか番号で探してみてください。</p>`;
+    if (!bkQ.trim() && bkI > 0) { const b = list.querySelector(`[data-n="${WORDS[bkI].n}"]`); if (b) b.scrollIntoView({ block: 'center' }); } else list.scrollTop = 0;
+  };
+  const open = n => { bkI = Math.max(0, WORDS.findIndex(e => e.n === n)); bkQ = ''; bkList = false; $('bk-q').value = ''; $('bk-q').blur(); view(); };
+  list.onclick = ev => { const b = ev.target.closest('[data-n]'); if (b) open(+b.dataset.n); };
+  $('bk-q').oninput = () => { bkQ = $('bk-q').value; view(); };
+  $('bk-q').onkeydown = ev => { if (ev.key === 'Enter' && !ev.isComposing && bkQ.trim()) { const h = bookFind(bkQ); if (h.length) open(h[0].n); } else if (ev.key === 'Escape') { bkQ = ''; $('bk-q').value = ''; view(); } };
+  $('bk-x').onclick = () => { bkQ = ''; $('bk-q').value = ''; view(); $('bk-q').focus(); };
+  $('bk-mode').onclick = () => { if (bkQ) { bkQ = ''; $('bk-q').value = ''; } bkList = !bkList; view(); };
+  $('bk-prev').onclick = () => jump(Math.max(0, bkI - 1)); $('bk-next').onclick = () => jump(Math.min(P.length - 1, bkI + 1));
+  pages.addEventListener('scroll', () => { cancelAnimationFrame(bkS); bkS = requestAnimationFrame(() => { if (!pages.classList.contains('hide')) show(Math.round(pages.scrollLeft / step())); }); }, { passive: true });
+  if (!WORDS.length) return;
+  if (bkI < 0 || bkI >= WORDS.length) bkI = Math.max(0, WORDS.findIndex(e => e.n === S.book));
+  view();
+}
+addEventListener('resize', () => { if (tab !== 'book' || Z) return; const p = $('bk-pages'); if (p && !p.classList.contains('hide') && p.children.length > 1) p.scrollLeft = bkI * (p.children[1].getBoundingClientRect().left - p.children[0].getBoundingClientRect().left); });
+addEventListener('keydown', ev => {
+  if (tab !== 'book' || Z || /^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) return;
+  const b = ev.key === 'ArrowRight' ? $('bk-next') : ev.key === 'ArrowLeft' ? $('bk-prev') : null;
+  if (b && b.offsetParent) { ev.preventDefault(); b.click(); }
+});
 
 // =====================================================================
 //  ホーム
