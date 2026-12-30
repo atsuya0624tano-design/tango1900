@@ -108,7 +108,7 @@ const syKeep = () => { const j = SY ? JSON.stringify(SY) : null; try { j ? local
 const syWords = () => { if (SY) { SY.wd = true; syKeep(); } };
 const sj = o => o && typeof o === 'object' ? Array.isArray(o) ? '[' + o.map(sj).join() + ']' : '{' + Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + sj(o[k])).join() + '}' : String(JSON.stringify(o));
 const same = (a, b) => sj(a) === sj(b);
-const LOCAL = ['hq', 'voice', 'off', 'jv'];
+const LOCAL = ['hq', 'voice', 'off', 'offg'];
 function syState() { const o = JSON.parse(JSON.stringify(S)); delete o.t; for (const k of LOCAL) delete o.set[k]; return o; }   // 音声の設定は端末ごと
 // 3つを比べて合わせる：b＝前にそろえた時、l＝この端末、c＝預けたデータ。片方だけ変わった所は変わったほう、両方なら合わせる
 function merge3(b, l, c, pref = 'l', key = '') {
@@ -297,15 +297,25 @@ const MALE = /Andrew|Brian|Guy|Christopher|Eric|Roger|Steffan|Davis|Jason|Tony|A
 const BEST = [/(Andrew|Brian|Guy|Christopher|Eric|Roger|Steffan|Davis).*Natural/i, /Evan|Nathan|Aaron|Reed/i, /\bTom\b|\bAlex\b/i, /en-us-x-(iom|tpd|iol)/i, /English Male/i];
 const enVoices = () => { try { return speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)); } catch (e) { return []; } };
 function bestVoice() { const vs = enVoices(), us = vs.filter(v => /^en[-_]US/i.test(v.lang)); for (const re of BEST) { const v = us.find(v => re.test(v.name)) || vs.find(v => re.test(v.name)); if (v) return v; } return us.find(v => MALE.test(v.name)) || us[0] || vs[0] || null; }
-// 録音がある物の一覧（audio/list.txt）。w：単語、x：notes.js の例文
-const HAS = { w: new Set(), x: new Set(), ok: false };
-const hasReady = fetch('audio/list.txt').then(r => (r.ok ? r.text() : '')).then(t => { for (const l of t.split('\n')) { const k = l[0]; if ((k === 'w' || k === 'x') && l[1] === ' ') HAS[k].add(l.slice(2).trim()); } HAS.ok = HAS.w.size > 0; }).catch(() => {});
-let SENT = null;   // 例文 → 録音の場所
+// 録音がある物の一覧（audio/list.txt）。w：単語、x・e・t：例文の英語（notes.js・examples.js・sents.txt）、xj・ej・tj：その和訳
+const HAS = { w: new Set(), x: new Set(), xj: new Set(), ej: new Set(), t: new Set(), tj: new Set(), ok: false };
+const hasReady = fetch('audio/list.txt').then(r => (r.ok ? r.text() : '')).then(t => { for (const l of t.split('\n')) { const i = l.indexOf(' '), k = l.slice(0, i); if (i > 0 && HAS[k] instanceof Set) HAS[k].add(l.slice(i + 1).trim()); } HAS.ok = HAS.w.size > 0; }).catch(() => {});
+let SENT = null;   // 例文と和訳 → 録音の場所
+// Tatoeba から前もって選んだ例文（sents.txt：単語|英文|和訳）。どれも録音がある
+const SX = {};
+const sxReady = fetch('sents.txt').then(r => (r.ok ? r.text() : '')).then(t => { for (const l of t.split('\n')) { const p = l.split('|'); if (p.length === 3) SX[p[0]] = { en: p[1], ja: p[2] }; } SENT = null; }).catch(() => {});
+const ownEx = k => { const x = EX[k], n = NOTES[k]; return x && x.ex && x.ex[0] ? x.ex[0] : n && n.en ? { en: n.en, ja: n.ja } : null; };
+const exOf = w => { const k = lc(w), o = ONLINE[k]; return ownEx(k) || SX[k] || (o && o.ex && o.ex[0]) || null; };
+const sentMap = () => {
+  if (SENT) return SENT; SENT = new Map(); const put = (t, k, n) => { if (t && !SENT.has(t)) SENT.set(t, [k, n]); };
+  for (const [k, v] of Object.entries(EX)) (v.ex || []).forEach((x, i) => { put(x.en, 'e', `${k}-${i + 1}`); put(x.ja, 'ej', `${k}-${i + 1}`); });
+  for (const [k, v] of Object.entries(window.NOTES || {})) { put(v.en, 'x', k); put(v.ja, 'xj', k); } for (const [k, v] of Object.entries(SX)) { put(v.en, 't', k); put(v.ja, 'tj', k); } return SENT;
+};
+const sentSrc = t => { const h = sentMap().get(String(t).trim()); return h && (h[0] === 'e' || HAS[h[0]].has(h[1])) ? `audio/${h[0]}/${encodeURIComponent(h[1])}.mp3` : null; };
 function recSrc(text) {
   const t = String(text).trim(), w = lc(t);
   if (EX[w] || HAS.w.has(w)) return 'audio/w/' + encodeURIComponent(w) + '.mp3';
-  if (!SENT) { SENT = new Map(); for (const [k, v] of Object.entries(window.NOTES || {})) if (v.en) SENT.set(v.en, ['x', k]); for (const [k, v] of Object.entries(EX)) (v.ex || []).forEach((x, i) => SENT.set(x.en, ['e', `${k}-${i + 1}`])); }
-  const h = SENT.get(t); return h && (h[0] === 'e' || HAS.x.has(h[1])) ? `audio/${h[0]}/${encodeURIComponent(h[1])}.mp3` : null;
+  return sentSrc(t);
 }
 const BLOB = {}, BURL = {};
 const player = (() => { try { const a = new Audio(); a.preload = 'auto'; return a; } catch (e) { return null; } })();
@@ -324,25 +334,51 @@ async function audGet(src, tries = 3) {
     await new Promise(r => setTimeout(r, 600 * (i + 1) ** 2));
   }
 }
-// 全部の録音を端末に保存する（64個ずつ同時に）。途中でやめても、できた分は残る
-const OFF = { run: false, stop: false, n: 0, all: 0, bad: 0 };
-const offList = () => { const o = new Set(); for (const e of WORDS) { const r = recSrc(e.w); if (r) o.add(r); const k = lc(e.w), x = EX[k] && EX[k].ex && EX[k].ex[0] ? EX[k].ex[0].en : NOTES[k] && NOTES[k].en, y = x && recSrc(x); if (y) o.add(y); } return [...o]; };
-async function offLeft() { const c = await audBox(); if (!c) return null; const have = new Set((await c.keys()).map(r => new URL(r.url).pathname)), l = offList(); return { all: l.length, left: l.filter(u => !have.has(new URL(u, location.href).pathname)) }; }
-const offMsg = t => { const el = $('off-msg'); if (el) el.textContent = t; const b = $('off-go'); if (b) b.textContent = OFF.run ? 'とめる' : '保存'; };
-async function offRun(quiet) {
-  if (OFF.run) return; OFF.run = true; OFF.stop = false; OFF.bad = 0; await hasReady;
-  const q = await offLeft(); if (!q) { OFF.run = false; return offMsg('このブラウザでは保存できません'); }
-  OFF.all = q.all; OFF.n = q.all - q.left.length; const left = q.left.slice(), t0 = Date.now(); offMsg(`${OFF.n} / ${OFF.all}`);
-  await Promise.all(Array.from({ length: quiet ? 6 : 64 }, async () => { while (left.length && !OFF.stop && OFF.bad < 30) { const u = left.shift(); try { await audGet(u); OFF.n++; } catch (e) { OFF.bad++; } offMsg(`保存しています ${OFF.n} / ${OFF.all}`); } }));
-  OFF.run = false; const done = OFF.n >= OFF.all; offShow(); if (!quiet) toast(done ? `全部保存しました（${Math.max(1, Math.round((Date.now() - t0) / 1000))}秒）` : OFF.stop ? 'とめました（保存した分は残っています）' : '一部を保存できませんでした。もう一度「保存」を押してください');
+// 単語の意味の録音（audio/j/）。単語リストを公開しないように、暗号にして置いてある。
+// 開く鍵は「単語＋意味」から作るので、同じ単語リストを持っている人の端末でだけ開ける。一覧は audio/j.txt
+const MJ = { ids: new Set(), k: null, t: 0 }, DEC = {};
+const mjReady = fetch('audio/j.txt').then(r => (r.ok ? r.text() : '')).then(t => { for (const l of t.split('\n')) if (l) MJ.ids.add(l.trim()); }).catch(() => {});
+const mjNorm = e => (lc(e.w) + '\n' + e.m).normalize('NFKC').replace(/[ \t]+/g, '');
+const hex = u => [...u].map(x => x.toString(16).padStart(2, '0')).join('');
+async function mjSrc(e) {   // 録音の場所。なければ null
+  await mjReady; if (!MJ.ids.size || !window.crypto || !crypto.subtle) return null; if (!MJ.k) MJ.k = (await kv.get('mj').catch(() => null)) || {};
+  const t = mjNorm(e); let r = MJ.k[t];
+  if (!r) { const b = new TextEncoder(), k = await crypto.subtle.importKey('raw', b.encode(t), 'PBKDF2', false, ['deriveBits']), u = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b.encode('tango1900-ja-v1'), iterations: 4000 }, k, 384)); r = MJ.k[t] = hex(u); clearTimeout(MJ.t); MJ.t = setTimeout(() => kv.set('mj', MJ.k).catch(() => {}), 1500); }
+  const id = r.slice(0, 16); if (!MJ.ids.has(id)) return null; const src = `audio/j/${id}.bin`; DEC[src] = r.slice(32); return src;
+}
+async function mjOpen(src, blob) {
+  const u = new Uint8Array(await blob.arrayBuffer()), k = await crypto.subtle.importKey('raw', new Uint8Array(DEC[src].match(/../g).map(x => parseInt(x, 16))), 'AES-GCM', false, ['decrypt']);
+  return new Blob([await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, k, u.slice(12))], { type: 'audio/mpeg' });
+}
+// 録音を端末に保存する（64個ずつ同時に）。途中でやめても、できた分は残る
+// a：単語と意味、b：例文（英語と和訳）
+const OFF = { run: '', stop: false, n: 0, all: 0, bad: 0 }, OFFN = { a: '単語と意味', b: '例文' };
+async function offList(g) {
+  const o = new Set();
+  if (g === 'a') { for (const e of WORDS) { const r = recSrc(e.w); if (r) o.add(r); } for (let i = 0; i < WORDS.length; i += 50) for (const r of await Promise.all(WORDS.slice(i, i + 50).map(e => mjSrc(e).catch(() => null)))) if (r) o.add(r); }
+  else for (const e of WORDS) { const x = ownEx(lc(e.w)) || SX[lc(e.w)]; if (x) for (const r of [sentSrc(x.en), sentSrc(x.ja)]) if (r) o.add(r); }
+  return [...o];
+}
+const offMB = l => Math.max(1, Math.round(l.reduce((a, u) => a + (u.includes('/w/') ? 5 : u.includes('/j/') ? 12.5 : 13.5), 0) / 1024));
+async function offLeft(g) { await Promise.all([hasReady, sxReady]); const c = await audBox(); if (!c) return null; const have = new Set((await c.keys()).map(r => new URL(r.url).pathname)), l = await offList(g); return { all: l.length, left: l.filter(u => !have.has(new URL(u, location.href).pathname)) }; }
+const offMsg = (g, t) => { const el = $('off-msg-' + g); if (el) el.textContent = t; for (const k of 'ab') { const b = $('off-go-' + k); if (b) { b.textContent = OFF.run === k ? 'とめる' : '保存'; b.disabled = !!OFF.run && OFF.run !== k; } } };
+async function offRun(g, quiet) {
+  if (OFF.run) return; OFF.run = g; OFF.stop = false; OFF.bad = 0; offMsg(g, '確認しています…');
+  const q = await offLeft(g).catch(() => null); if (!q) { OFF.run = ''; return offMsg(g, 'このブラウザでは保存できません'); }
+  OFF.all = q.all; OFF.n = q.all - q.left.length; const left = q.left.slice(), t0 = Date.now(), msg = () => offMsg(g, `保存しています ${OFF.n} / ${OFF.all}`); msg();
+  await Promise.all(Array.from({ length: quiet ? 6 : 64 }, async () => { while (left.length && !OFF.stop && OFF.bad < 30) { const u = left.shift(); try { await audGet(u); OFF.n++; } catch (e) { OFF.bad++; } msg(); } }));
+  OFF.run = ''; const done = OFF.n >= OFF.all; offShow(); if (!quiet) toast(done ? `${OFFN[g]}を全部保存しました（${Math.max(1, Math.round((Date.now() - t0) / 1000))}秒）` : OFF.stop ? 'とめました（保存した分は残っています）' : '一部を保存できませんでした。もう一度「保存」を押してください');
 }
 async function offShow() {
-  if (OFF.run) return offMsg(`保存しています ${OFF.n} / ${OFF.all}`); await hasReady; const q = await offLeft().catch(() => null); if (!$('off-msg')) return;
-  if (!q || !q.all) return offMsg(q ? '録音の一覧を取れませんでした。ネットにつないで開き直してください' : 'このブラウザでは保存できません');
-  offMsg(q.left.length ? `単語と例文 ${q.all}個のうち ${q.all - q.left.length}個を保存済み（残り 約${Math.max(1, Math.round(q.left.reduce((a, u) => a + (u.includes('/w/') ? 5 : 15), 0) / 1024))}MB）` : `単語と例文 ${q.all}個を全部保存済み。ネットなしで鳴ります`); const b = $('off-go'); if (b) b.classList.toggle('hide', !q.left.length);
+  for (const g of 'ab') {
+    if (OFF.run === g) { offMsg(g, `保存しています ${OFF.n} / ${OFF.all}`); continue; }
+    const q = await offLeft(g).catch(() => null); if (!$('off-msg-' + g)) return; if (OFF.run === g) continue;
+    offMsg(g, !q ? 'このブラウザでは保存できません' : !q.all ? '録音の一覧を取れませんでした。ネットにつないで開き直してください' : q.left.length ? `${q.all}個のうち ${q.all - q.left.length}個を保存済み（残り 約${offMB(q.left)}MB）` : `${q.all}個を全部保存済み。ネットなしで鳴ります`);
+    const b = $('off-go-' + g); if (b) b.classList.toggle('hide', !!q && !!q.all && !q.left.length);
+  }
 }
 function getBlob(src) {
-  if (!BLOB[src]) BLOB[src] = audGet(src).then(b => (BURL[src] = URL.createObjectURL(b))).catch(e => { delete BLOB[src]; throw e; });
+  if (!BLOB[src]) BLOB[src] = audGet(src).then(b => (DEC[src] ? mjOpen(src, b) : b)).then(b => (BURL[src] = URL.createObjectURL(b))).catch(e => { delete BLOB[src]; throw e; });
   return BLOB[src];
 }
 function preload(words) { for (const e of (words || []).slice(0, 20)) { const r = recSrc(e.w || e); if (r) getBlob(r).catch(() => {}); } try { hqPrefetch((words || []).map(e => e.w || e)); (words || []).slice(0, 12).forEach(e => { if (e && e.w && !EX[lc(e.w)]) onlineInfo(e.w).catch(() => {}); }); } catch (x) {} for (const e of words || []) { const w = lc(e.w || e); if (EX[w]) { getBlob('audio/w/' + encodeURIComponent(w) + '.mp3').catch(() => {}); (EX[w].ex || []).forEach((x, i) => getBlob(`audio/e/${encodeURIComponent(w)}-${i + 1}.mp3`).catch(() => {})); } } }
@@ -439,6 +475,7 @@ const onlineSave = () => { if (!kvOn) return; clearTimeout(onT); onT = setTimeou
 const onlinePending = {};
 const POS = { noun: '名詞', verb: '動詞', adjective: '形容詞', adverb: '副詞', preposition: '前置詞', conjunction: '接続詞', pronoun: '代名詞', interjection: '間投詞' };
 async function getTatoeba(w) {
+  await sxReady; if (SX[w]) return [SX[w]];   // 前もって選んで録音した例文
   const pick = d => (d || []).map(s => ({ en: s.text, ja: ((s.translations || []).flat().find(t => t && t.lang === 'jpn') || {}).text, lic: s.license }))
     .filter(x => x.en && x.ja && x.lic !== 'PROBLEM').map(x => ({ ...x, n: x.en.split(/\s+/).length }))
     .sort((a, b) => Math.abs(a.n - 9) - Math.abs(b.n - 9)).slice(0, 2).map(({ en, ja }) => ({ en, ja }));
@@ -673,7 +710,7 @@ function autoUse(e) {
 }
 function bookPage(e) {
   const k = lc(e.w), x = EX[k], nt = NOTES[k] || {}, on = ONLINE[k], et = ONLINE['@' + k];
-  const own = x && x.ex && x.ex[0] ? x.ex[0] : nt.en ? { en: nt.en, ja: nt.ja } : null, ex = own || (on && on.ex && on.ex[0]) || null;
+  const own = ownEx(k), ex = exOf(k);
   const use = [x && x.use, nt.use].filter(Boolean).join(' '), au = use ? '' : autoUse(e), wk = isWeak(e.w);
   const off = navigator.onLine === false;
   return `<header><div class="ttl"><div class="no">No.${e.n}${lvChip(e)}</div><h2 class="${e.w.length > 11 ? 'long' : ''}">${esc(e.w)}</h2></div>
@@ -1055,9 +1092,9 @@ function renderSettings() {
       <div class="row"><label for="v-sel">声</label><select id="v-sel" style="max-width:60%"><option value="rec">高品質の男性の声（Michael）</option>${vs.map(v => `<option value="v:${esc(v.name)}">${esc(v.name.replace(/Microsoft |Online |\(Natural\)/g, '').trim())}${MALE.test(v.name) ? '（男性）' : ''}</option>`).join('')}</select></div>
       <div class="row"><label for="v-rate">速さ</label><select id="v-rate">${[[0.7, 'ゆっくり'], [0.9, 'ふつう'], [1.1, '少し速い']].map(([v, t]) => `<option value="${v}" ${Math.abs((S.set.rate || 0.9) - v) < .01 ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div class="row"><span class="grow">試しに聞く</span><button class="btn sm" id="v-test">${ic('volume-2')}produce</button><button class="btn sm" id="v-test2">${ic('volume-2')}explore</button></div>
-      <div class="row"><div class="grow">音声を全部保存する<div class="sub small" id="off-msg" role="status">確認しています…</div></div><button class="btn sm pri" id="off-go">${OFF.run ? 'とめる' : '保存'}</button></div>
+${['a', 'b'].map(g => `      <div class="row"><div class="grow">${OFFN[g]}の音声を保存<div class="sub small" id="off-msg-${g}" role="status">確認しています…</div></div><button class="btn sm pri" id="off-go-${g}">${OFF.run === g ? 'とめる' : '保存'}</button></div>`).join('\n')}
       <div class="row"><div class="grow">録音がない分も同じ声にする<div class="sub small" id="hq-status">${hqStatusText()}</div></div><button class="btn sm" id="hq-go" ${HQ.state === 'loading' ? 'disabled' : ''}>${HQ.state === 'ready' ? '使えます' : 'ダウンロード（約90MB）'}</button></div>
-    </div><div class="foot">単語と、このアプリの例文は、前もって録音した声で鳴ります。「保存」を押しておくと、ネットなしでもすぐ鳴ります（Wi-Fiがおすすめ）。録音がない一部の単語と、ネットから取った例文は、端末の英語の声で読みます。それも同じ声にしたいときだけ、下の「ダウンロード」を押してください。</div></div>
+    </div><div class="foot">単語・意味・例文は、前もって録音した声で鳴ります。「保存」を押しておくと、ネットなしでもすぐ鳴ります（Wi-Fiがおすすめ）。録音がない一部の単語と例文だけは、端末の声で読みます。英語もそこまで同じ声にしたいときだけ、「ダウンロード」を押してください。日本語の声：VOICEVOX:冥鳴ひまり</div></div>
     <div class="group"><h2>この端末への保存</h2><div class="card">
       <div class="row"><div class="grow">この端末に自動で保存<div class="sub small" id="d-when"></div></div><span class="ok">${ic('circle-check')}</span></div>
       <div class="row"><div class="grow">消えにくくする<div class="sub small" id="d-pmsg">確認しています…</div></div><button class="btn sm hide" id="d-persist">オンにする</button></div>
@@ -1088,7 +1125,7 @@ function renderSettings() {
   $('v-test').onclick = () => say('produce');
   $('v-test2').onclick = () => say('explore');
   $('hq-go').onclick = () => { if (HQ.state === 'off' && S.set.hq) toast('準備しています…'); if (HQ.state === 'ready') return say('explore'); if (HQ.state === 'error') { HQ.worker = null; HQ.state = 'off'; } S.set.hq = true; save(); hqStart(); hqUI(); };
-  $('off-go').onclick = () => { if (OFF.run) { OFF.stop = true; S.set.off = false; save(); return; } S.set.off = true; save(); askPersist(); offRun(); };
+  for (const g of 'ab') $('off-go-' + g).onclick = () => { if (OFF.run === g) { OFF.stop = true; S.set.offg = { ...S.set.offg, [g]: false }; save(); return; } S.set.offg = { ...S.set.offg, [g]: true }; save(); askPersist(); offRun(g); };
   offShow();
   $('w-open').onclick = () => { $('w-box').classList.remove('hide'); $('w-text').focus(); };
   if ($('w-clear')) $('w-clear').onclick = async () => { try { localStorage.removeItem(WKEY); } catch (e) {} try { await kv.del('words'); } catch (e) {} location.reload(); };
@@ -1266,7 +1303,7 @@ function showInfo(e) {
   if (!v) {
     const paint = o => {
       if (!$('z-info') || box !== $('z-info') || box.dataset.w !== e.w) return;
-      const ex = o && o.ex, d = o && o.dict;
+      const ex = SX[lc(e.w)] ? [SX[lc(e.w)]] : o && o.ex, d = o && o.dict;
       box.innerHTML = `<div id="z-et" data-w="${esc(e.w)}"></div><h3>例文</h3>${!o ? '<p class="sub" style="margin:0">例文を探しています…</p>' : ex && ex.length ? ex.map(x => `<div class="en">${hl(x.en)}<button class="icon-btn plain" data-say="${esc(x.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(x.ja)}</p>`).join('') : `<p class="sub" style="margin:0">${ex ? 'この単語の例文は見つかりませんでした。' : '例文を取得できませんでした（ネットにつながっていないかもしれません）。'}</p>`}
         ${d && d.pos.length ? `<h3>英語の意味</h3>${d.pos.map(p => `<p class="syn"><b>${esc(POS[p.p] || p.p)}</b>：${esc(p.d)}</p>`).join('')}` : ''}
         ${d && d.syn.length ? `<h3>似た単語（英語）</h3><p class="syn">${d.syn.map(x => `<button class="btn sm" data-say="${esc(x)}" style="margin:0 6px 6px 0">${esc(x)}</button>`).join('')}</p>` : ''}
@@ -1414,7 +1451,7 @@ const LP = {   // 読み方。en：英語、ja：日本語、ex：例文、xj：
 const LG = { s: ['短い', 350], m: ['ふつう', 800], l: ['長い', 1800] };
 const opt = (o, v) => o.map(([k, t]) => `<option value="${k}" ${String(k) === String(v) ? 'selected' : ''}>${t}</option>`).join('');
 const jaVoices = () => { try { return speechSynthesis.getVoices().filter(v => /^ja/i.test(v.lang)); } catch (e) { return []; } };
-function jaVoice() { const vs = jaVoices(); return vs.find(v => v.name === S.set.jv) || vs.find(v => /Natural|Premium|Enhanced|プレミアム|拡張/i.test(v.name)) || vs.find(v => /O-?Ren|Kyoko|Hattori|Otoya|Nanami|Keita|Google/i.test(v.name)) || vs[0] || null; }
+function jaVoice() { const vs = jaVoices(); return vs.find(v => /Natural|Premium|Enhanced|プレミアム|拡張/i.test(v.name)) || vs.find(v => /O-?Ren|Kyoko|Hattori|Otoya|Nanami|Keita|Google/i.test(v.name)) || vs[0] || null; }
 // 意味を読み上げやすい文にする：（with）など英語の注は読まない、［ ］は言いかえとして続けて読む
 const jaNote = t => {   // 〔 〕の注。～s → 複数形で、the ～ → ザをつけて
   const x = t.replace(/^(通例|しばしば) */, ''), h = x === t ? '' : t.startsWith('通例') ? '通例、' : 'しばしば、';
@@ -1422,10 +1459,10 @@ const jaNote = t => {   // 〔 〕の注。～s → 複数形で、the ～ → �
   if (/^the [A-Z][-~]$/.test(x)) return h + 'ザをつけて、大文字で、'; if (/^the ~(\(s\))?$/.test(x)) return h + 'ザをつけて、'; if (/^[A-Z]~$/.test(x)) return h + '大文字で、'; if (/^a ~$/.test(x)) return h + 'アをつけて、'; if (/^one's ~/.test(x)) return h + "one'sをつけて、"; if (/^the ~[a-z]+$/.test(x)) return h + 'ザをつけた複数形で、'; if (/^~[a-z]+$/.test(x)) return h + '複数形で、';
   return h + x.replace(/~/g, '').replace(/ *\/ */g, '、').replace(/ {2,}/g, ' ').trim() + '、';
 };
-// ［ ］は言いかえ：「を論証［証明］する」→「を論証する、証明する」
+// ［ ］は言いかえ：「を調査［研究］する」→「を調査する、研究する」
 const jaSwap = t => { const base = t.replace(/\[[^\]]*\]/g, ''), out = [base]; t.replace(/\[([^\]]*)\]/g, (m, b, k) => { const rest = t.slice(k + m.length).replace(/\[[^\]]*\]/g, ''); for (const y of b.split('、')) out.push(y.replace(/など$/, '') + rest); }); return out.join('、'); };
 const jaRead = m => String(m).normalize('NFKC').replace(/〜/g, '~').replace(/〔([^〕]*)〕/g, (_, t) => '〔' + jaNote(t)).split(';').map(x => x.replace(/\([^)]*[A-Za-z][^)]*\)/g, '').replace(/\[[^\]]*\]/g, b => b.replace(/,/g, '、')).split(',').map(y => { const k = y.lastIndexOf('〔') < 0 ? 0 : y.lastIndexOf('、', y.indexOf('[') < 0 ? y.length : y.indexOf('[')) + 1; return y.slice(0, k) + jaSwap(y.slice(k)); }).join('、').replace(/[()~…「」〔]/g, '').replace(/、{2,}/g, '、').replace(/、+$/, '').trim()).filter(Boolean).join('。');
-const lisEx = e => { const k = lc(e.w), x = EX[k], n = NOTES[k], o = ONLINE[k]; return x && x.ex && x.ex[0] ? x.ex[0] : n && n.en ? { en: n.en, ja: n.ja } : (o && o.ex && o.ex[0]) || null; };
+const lisEx = e => exOf(e.w);
 const lisItems = (a, b, tg) => WORDS.filter(e => e.n >= a && e.n <= b && (tg === 'weak' ? isWeak(e.w) : tg === 'yet' ? !learned(e) : true));
 function lisForm() {
   const L = S.lis, [a, b] = S.rng.lis;
@@ -1435,21 +1472,15 @@ function lisForm() {
     <div class="lf"><label class="field">1語を<select id="i-rep">${opt([[1, '1回'], [2, '2回'], [3, '3回']], L.rep)}</select></label><label class="field">順番<select id="i-ord">${opt([['s', '番号順'], ['r', 'バラバラ']], L.ord)}</select></label><label class="field">間（ま）<select id="i-gap">${opt(Object.entries(LG).map(([k, v]) => [k, v[0]]), L.gap)}</select></label><label class="field">速さ<select id="i-rate">${opt([[0.8, 'ゆっくり'], [1, 'ふつう'], [1.25, '速い'], [1.5, 'もっと速い']], L.rate)}</select></label></div>
     <div class="row" style="padding:14px 0 0;min-height:0"><label for="i-loop">最後まで行ったら、くり返す</label><input type="checkbox" class="switch" id="i-loop" ${L.loop ? 'checked' : ''}></div>
     <p class="sub small" id="i-cnt" style="margin:10px 0"></p><button class="btn pri wide" id="i-go">${ic('play')}聞きはじめる</button></div>
-    <div class="card" id="i-jvb" style="margin-top:10px"><div class="row"><label for="i-jv">日本語の声</label><select id="i-jv" style="max-width:52%"></select><button class="icon-btn" id="i-jt" aria-label="日本語の声を試す">${ic('volume-2')}</button></div></div>
-    <div class="foot">英語は録音した声、日本語は端末の声で読みます。流している間は画面が自動で消えません。ロックしたり、ほかのアプリに移ったりすると、止まることがあります。</div></div>`;
+    <div class="foot">英語も日本語も、前もって録音した声で読みます（日本語の声：VOICEVOX:冥鳴ひまり）。流している間は画面が自動で消えません。ロックしたり、ほかのアプリに移ったりすると、止まることがあります。</div></div>`;
 }
 function lisWire() {
   const read = () => { const [a, b] = readRange('i-a', 'i-b'); S.rng.lis = [a, b]; Object.assign(S.lis, { tg: $('i-tg').value, pat: $('i-pat').value, rep: +$('i-rep').value, ord: $('i-ord').value, gap: $('i-gap').value, rate: +$('i-rate').value, loop: $('i-loop').checked }); return lisItems(a, b, S.lis.tg); };
   const upd = () => {
-    const it = read(), P = LP[S.lis.pat][1], g = LG[S.lis.gap][1] / 1000, len = it.reduce((t, e) => t + jaRead(e.m).length, 0) / (it.length || 1), sec = it.length * (S.lis.rep * (P.reduce((t, k) => t + (k === 'th' ? lisThink() / 1000 - g : { en: 1, ja: len / 6 + .4, ex: 2.4, xj: 3.6 }[k] / S.lis.rate), 0) + g * P.length) + g / 2), mi = Math.round(sec / 60);
+    const it = read(), P = LP[S.lis.pat][1], g = LG[S.lis.gap][1] / 1000, len = it.reduce((t, e) => t + jaRead(e.m).length, 0) / (it.length || 1), sec = it.length * (S.lis.rep * (P.reduce((t, k) => t + (k === 'th' ? lisThink() / 1000 - g : { en: 1, ja: len / 5.5 + .3, ex: 2.4, xj: 2.8 }[k] / S.lis.rate), 0) + g * P.length) + g / 2), mi = Math.round(sec / 60);
     $('i-cnt').textContent = it.length ? `${it.length}語・約${mi < 1 ? '1分' : mi < 60 ? mi + '分' : Math.floor(mi / 60) + '時間' + (mi % 60 ? mi % 60 + '分' : '')}${S.lis.loop ? '（くり返し）' : ''}` : 'この範囲に、あてはまる単語がありません'; $('i-go').disabled = !it.length;
-    $('i-jvb').classList.toggle('hide', !P.some(k => k === 'ja' || k === 'xj'));
   };
   for (const id of ['i-a', 'i-b', 'i-tg', 'i-pat', 'i-rep', 'i-ord', 'i-gap', 'i-rate', 'i-loop']) $(id).addEventListener(id === 'i-a' || id === 'i-b' ? 'input' : 'change', () => { upd(); if (id !== 'i-a' && id !== 'i-b') save(); });
-  const jv = () => { if (!$('i-jv')) return; const vs = jaVoices(), v = jaVoice(); $('i-jv').innerHTML = vs.length ? vs.map(x => `<option ${v && x.name === v.name ? 'selected' : ''}>${esc(x.name)}</option>`).join('') : '<option value="">見つかりません</option>'; };
-  jv(); if (!jaVoices().length) setTimeout(jv, 600);
-  $('i-jv').onchange = () => { S.set.jv = $('i-jv').value; save(); $('i-jt').click(); };
-  $('i-jt').onclick = () => { ++sayId; stopAudio(); lisTTS('運ぶ。伝える。', 'ja'); };
   $('i-go').onclick = () => { const it = read(); save(); if (it.length) lisStart(it); };
   upd();
 }
@@ -1475,6 +1506,10 @@ function lisRec(url, tok) {   // 録音を最後まで流す。鳴らせなけ�
       const p = player.play(); if (p && p.catch) p.catch(() => end(false));
     } catch (e) { end(false); }
   });
+}
+async function lisJa(text, src, tok) {   // 日本語：録音 → なければ端末の声
+  if (src && player) { let url = null; try { url = BURL[src] || await Promise.race([getBlob(src), new Promise((_, j) => setTimeout(() => j(new Error('slow')), 5000))]); } catch (e) {} if (!LS || LS.tok !== tok) return; if (url && await lisRec(url, tok)) return; if (!LS || LS.tok !== tok) return; }
+  return lisTTS(text, 'ja');
 }
 async function lisEn(text, tok) {
   if (S.set.voice === 'rec' && player) {
@@ -1508,11 +1543,11 @@ function lisDraw() {
 function lisBtn() { const b = $('i-pp'); if (!b || !LS) return; b.innerHTML = ic(LS.on ? 'pause' : 'play'); b.setAttribute('aria-label', LS.on ? '止める' : '再生'); try { if (navigator.mediaSession) navigator.mediaSession.playbackState = LS.on ? 'playing' : 'paused'; } catch (e) {} }
 const lisMark = p => { for (const el of sess.querySelectorAll('[data-p]')) { const on = el.dataset.p === p; el.classList.toggle('on', on); if (on) el.classList.remove('wait'); } };
 async function lisPlay() {
-  if (!LS || LS.on) return; const L = LS, tok = ++L.tok, ok = () => LS === L && L.tok === tok, gap = LG[S.lis.gap][1]; L.on = true; lisBtn(); lisWake(true);
+  if (!LS || LS.on) return; const L = LS, tok = ++L.tok, ok = () => LS === L && L.tok === tok, gap = LG[S.lis.gap][1]; L.on = true; lisBtn(); lisWake(true); await Promise.race([Promise.all([hasReady, sxReady, mjReady]), new Promise(r => setTimeout(r, 4000))]); if (!ok()) return;
   while (ok()) {
     const e = L.items[L.i], P = L.pat[1], needX = P.includes('ex') || P.includes('xj');
     for (const n of L.items.slice(L.i, L.i + 4)) {   // 次の音声と例文を先に用意
-      const r = recSrc(n.w); if (r) getBlob(r).catch(() => {}); if (!needX) continue; const x = lisEx(n), y = x && recSrc(x.en); if (y) getBlob(y).catch(() => {}); if (!x && navigator.onLine !== false && !ONLINE[lc(n.w)]) onlineInfo(n.w).catch(() => {});
+      const r = recSrc(n.w); if (r) getBlob(r).catch(() => {}); if (P.includes('ja')) mjSrc(n).then(y => y && getBlob(y)).catch(() => {}); if (!needX) continue; const x = lisEx(n); if (x) for (const y of [recSrc(x.en), P.includes('xj') && sentSrc(x.ja)]) if (y) getBlob(y).catch(() => {}); if (!x && navigator.onLine !== false && !ONLINE[lc(n.w)]) onlineInfo(n.w).catch(() => {});
     }
     for (; L.r < S.lis.rep; L.r++) {
       for (let j = 0; j < P.length; j++) {
@@ -1520,7 +1555,7 @@ async function lisPlay() {
         let x = needX ? lisEx(e) : null;
         if ((p === 'ex' || p === 'xj') && !x) { for (let t = 0; t < 8 && !x && navigator.onLine !== false && !ONLINE[lc(e.w)]; t++) { if (!await lisWait(300, tok)) return; x = lisEx(e); } if (!x) { const q = sess.querySelector('[data-p=ex]'); if (q) q.textContent = 'この単語の例文はありません'; continue; } sess.querySelector('[data-p=ex]').innerHTML = bkHl(e.w, x.en); sess.querySelector('[data-p=xj]').textContent = x.ja; }
         lisMark(p);
-        if (p === 'en') await lisEn(e.w, tok); else if (p === 'ex') await lisEn(x.en, tok); else await lisTTS(p === 'ja' ? jaRead(e.m) : x.ja, 'ja');
+        if (p === 'en') await lisEn(e.w, tok); else if (p === 'ex') await lisEn(x.en, tok); else if (p === 'xj') await lisJa(x.ja, sentSrc(x.ja), tok); else { const src = await mjSrc(e).catch(() => null); if (!ok()) return; await lisJa(jaRead(e.m), src, tok); }
         if (!ok()) return; lisMark(''); if (!await lisWait(gap, tok)) return;
       }
     }
@@ -1572,7 +1607,7 @@ try { speechSynthesis.addEventListener('voiceschanged', () => { if (tab === 'set
 let lastDay = today();
 setInterval(() => { if (today() !== lastDay) { lastDay = today(); if (!Z) render(); } }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== lastDay) { lastDay = today(); if (!Z) render(); } });
-if (S.set.off) hasReady.then(() => setTimeout(() => offRun(true), 3000));   // 前に「保存」を押していたら、増えた分もあとから静かに保存
+if (S.set.offg) setTimeout(async () => { for (const g of 'ab') if (S.set.offg[g]) await offRun(g, true); }, 3000);   // 前に「保存」を押していたら、増えた分もあとから静かに保存
 route();
 startKv();
 for (const ev of ['pagehide', 'visibilitychange']) addEventListener(ev, () => { if (ev === 'pagehide' || document.hidden) { saveKv(); if (syFirst) syncNow(); } else { upCheck(); if (SY && kvOn && Date.now() - (SY.at || 0) > 20000) syncNow(); } });
