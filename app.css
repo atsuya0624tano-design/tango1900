@@ -314,3 +314,18 @@ textarea{width:100%;font-size:14px;font-family:ui-monospace,Menlo,monospace}
 .cont .grow{min-width:0}
 .cont b{font-weight:800}
 .cont .icon-btn.warn{width:auto;padding:0 8px;font-weight:800;font-size:15px}
+
+/* 履歴 */
+.hist+.hist{border-top:1px solid var(--sep)}
+.hist>button{width:100%;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer;gap:16px}
+.hist>button>svg{width:20px;height:20px;color:var(--sub);flex:none}
+.hist .grow,.hist-s{display:flex;flex-direction:column;min-width:0}
+.hist-s{align-items:flex-end;font-variant-numeric:tabular-nums}
+.hist b{font-weight:800}
+.hist-b{padding:0 16px 16px}
+.hist-b p{margin:0 0 8px}
+.hist-b ul{list-style:none;margin:0 0 16px;padding:0}
+.hist-b li{display:flex;gap:16px;padding:8px 0;border-top:1px solid var(--sep);font-size:15px}
+.hist-b li b{flex:0 0 40%;overflow-wrap:anywhere}
+.hist-b li span{font-weight:600}
+.hist-b .flex{gap:8px}

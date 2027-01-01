@@ -242,14 +242,13 @@ function fitDue(d, from) {
 }
 const nextDue = (st, b) => fitDue(later(addTo(st, CYC[b]), plus(1)));
 function logAdd(it) {
-  const t = today(), d = (S.log[t] = S.log[t] || []), last = d[d.length - 1];
-  if (it.t === 'new' && last && last.t === 'new' && last.b + 1 >= it.a && last.a <= it.a) { last.b = Math.max(last.b, it.b); last.c += it.c; }
-  else if (it.t === 'rev' && last && last.t === 'rev') { last.c += it.c; last.ok += it.ok; }
+  const t = today(), d = (S.log[t] = S.log[t] || []), last = d[d.length - 1]; it.at = Date.now();
+  if (it.t === 'new' && last && last.t === 'new' && last.b + 1 >= it.a && last.a <= it.a) { last.b = Math.max(last.b, it.b); last.c += it.c; last.at = it.at; }
   else d.push(it);
   save();
 }
-const LT = { new: '新規暗記', rev: '復習', test: 'テスト', reg: '登録' };
-const logLine = i => i.t === 'rev' ? `復習 ${i.c}語（正解 ${i.ok}）` : i.t === 'test' ? `テスト No.${i.a}〜${i.b} ${i.c}問（正解 ${i.ok}）` : `${i.t === 'reg' ? i.k : '新規暗記'} No.${i.a}〜${i.b}（${i.c}語）`;
+const LT = { new: '新規暗記', rev: '復習', test: 'テスト', lis: '聞く', reg: '登録' };
+const logLine = i => i.t === 'rev' ? `復習 ${i.c}語（正解 ${i.ok}）` : i.t === 'test' ? `${i.lab || `テスト No.${i.a}〜${i.b}`} ${i.c}問（正解 ${i.ok}）` : i.t === 'lis' ? `聞く No.${i.a}〜${i.b}（${i.c}語）` : `${i.t === 'reg' ? i.k : '新規暗記'} No.${i.a}〜${i.b}（${i.c}語）`;
 function recent(types, n = 2) {
   const out = [];
   for (const k of Object.keys(S.log).sort().reverse()) { const its = S.log[k]; for (let i = its.length - 1; i >= 0; i--) if (types.includes(its[i].t)) { out.push({ d: k, ...its[i] }); if (out.length >= n) return out; } }
@@ -889,7 +888,7 @@ function renderHome() {
   if (!WORDS.length) { el.innerHTML = `<h1>${esc(APP)}</h1>${emptyWords()}`; return; }
   const PL = makePlan(), r0 = PL.rows[0], r1 = PL.rows[1], due = dueList().length;
   const all = WORDS.length, lvc = [0, 0, 0, 0]; for (const e of WORDS) lvc[level(e)]++;
-  const rc = recent(['new', 'rev', 'test', 'reg'], 2);
+  const rc = recent(['new', 'rev', 'test', 'lis', 'reg'], 2);
   const todayNew = r0 ? r0.nw : [], fin = r0 && r0.fin;
   const off = !!S.plan.off, tl = S.log[today()] || [], sum = k => tl.reduce((a, i) => a + (i.t === k ? i.c : 0), 0);
   el.innerHTML = `
@@ -1092,16 +1091,55 @@ function renderWeak() {
 // =====================================================================
 //  記録タブ
 // =====================================================================
+let statSeg = 'sum', histK = 'all', histN = 30, histOpen = '';
+const statHead = () => `<h1>記録</h1><div class="seg" role="group" aria-label="記録の種類">${[['sum', 'まとめ'], ['hist', '履歴']].map(([k, t]) => `<button data-stat="${k}" aria-pressed="${statSeg === k}">${t}</button>`).join('')}</div>`;
+const statWire = el => { for (const b of el.querySelectorAll('[data-stat]')) b.onclick = () => { statSeg = b.dataset.stat; render(); scrollTo(0, 0); }; };
+const accColor = v => v >= 90 ? 'var(--green)' : v >= 70 ? 'var(--orange)' : 'var(--red)';
+const histTitle = i => i.t === 'test' ? i.lab || `テスト No.${i.a}〜${i.b}` : i.t === 'rev' ? '復習' : i.t === 'lis' ? i.lab || `聞く No.${i.a}〜${i.b}` : i.t === 'new' ? `覚える No.${i.a}〜${i.b}` : `登録 No.${i.a}〜${i.b}`;
+function histSub(i) {
+  const d = i.at ? new Date(i.at) : null, o = d ? [`${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`] : [];
+  if (i.t === 'test' && i.dir) o.push(i.dir === 'je' ? '意味 → 英語' : '英語 → 意味', i.ord === 's' ? '番号順' : 'バラバラ');
+  if (i.t === 'lis' && i.ls) o.push((LP[i.ls.pat] || [''])[0], i.ls.ord === 'r' ? 'バラバラ' : '番号順'); if (i.t === 'lis' && i.rd > 1) o.push(`${i.rd}周`);
+  if (i.t === 'reg') o.push(i.k); return o.filter(Boolean).join('・');
+}
+function histBody(i) {
+  const wr = (i.wr || []).map(w => BYW[w]).filter(Boolean), scored = i.t === 'test' || i.t === 'rev', bt = [];
+  if (i.t === 'test') bt.push(['again', 'もう一度']); if (wr.length) bt.push(['wrong', `間違えた${wr.length}語だけテスト`]); if (i.t === 'new' || i.t === 'reg') bt.push(['range', 'この範囲をテスト']); if (i.t === 'lis' && i.ls) bt.push(['lis', 'もう一度聞く']);
+  return `<div class="hist-b">${scored ? (i.wr ? (wr.length ? `<p class="sub small">間違えた単語</p><ul>${wr.slice(0, histOpen.endsWith('+') ? 9999 : 30).map(e => `<li><b>${esc(e.w)}</b><span class="sub">${esc(e.m)}</span></li>`).join('')}</ul>${wr.length > 30 && !histOpen.endsWith('+') ? `<button class="btn sm" data-hact="all">ほかの${wr.length - 30}語も見る</button>` : ''}` : '<p class="sub small">間違えた単語はありません</p>') : '<p class="sub small">この記録には、間違えた単語が残っていません（前の版での記録）</p>') : ''}
+    <div class="flex">${bt.map(([k, t], n) => `<button class="btn sm ${n ? '' : 'pri'}" data-hact="${k}">${t}</button>`).join('')}</div></div>`;
+}
+function histGo(i, act) {
+  const pick = l => l.map(w => BYW[w]).filter(Boolean), rs = WORDS.filter(e => e.n >= i.a && e.n <= i.b);
+  if (act === 'wrong') startTest(shuffle(pick(i.wr)), `間違えた${i.wr.length}語のテスト`, null, i.dir);
+  else if (act === 'again') { const l = i.ws ? pick(i.ws) : rs; startTest(i.ord === 's' ? l : shuffle(l.slice()), histTitle(i), [i.a, i.b], i.dir); }
+  else if (act === 'range') startTest(shuffle(rs), `テスト No.${i.a}〜${i.b}`, [i.a, i.b]);
+  else if (act === 'lis') { S.lis = { ...S.lis, ...i.ls }; S.rng.lis = [...i.ab]; save(); const l = lisItems(i.ab[0], i.ab[1], S.lis.tg); l.length ? lisStart(l) : toast('あてはまる単語が、もうありません'); }
+}
+function renderHist() {
+  const el = $('s-stats'), t = today(), ks = Object.keys(S.log).sort().reverse(), rows = []; let more = false;
+  for (const d of ks) { const l = (S.log[d] || []).map((i, n) => [`${d}#${n}`, i]).filter(([, i]) => histK === 'all' || i.t === histK).reverse(); if (!l.length) continue; if (rows.length >= histN) { more = true; break; } rows.push([d, l]); }
+  el.innerHTML = `${statHead()}${contHTML()}
+    <div class="seg hist-k" role="group" aria-label="履歴の種類">${[['all', '全部'], ['test', 'テスト'], ['new', '覚える'], ['rev', '復習'], ['lis', '聞く']].map(([k, x]) => `<button data-hk="${k}" aria-pressed="${histK === k}">${x}</button>`).join('')}</div>
+    ${rows.length ? rows.map(([d, l]) => `<div class="group"><h2>${dlabel(d)}${d === t ? '（今日）' : d === addTo(t, -1) ? '（昨日）' : ''}</h2><div class="card">${l.map(([id, i]) => {
+      const on = histOpen.replace('+', '') === id, sc = i.t === 'test' || i.t === 'rev', p = sc && i.c ? Math.round(i.ok / i.c * 100) : 0;
+      return `<div class="hist"><button class="row" data-hid="${id}" aria-expanded="${on}"><span class="grow"><b>${esc(histTitle(i))}</b><span class="sub small">${esc(histSub(i))}</span></span><span class="hist-s">${sc ? `<b style="color:${accColor(p)}">${p}%</b><span class="sub small">${i.ok}/${i.c}</span>` : `<b>${i.c}語</b>`}</span>${ic(on ? 'chevron-up' : 'chevron-down')}</button>${on ? histBody(i) : ''}</div>`;
+    }).join('')}</div></div>`).join('') : `<div class="group"><div class="card pad"><p class="sub" style="margin:0">${histK === 'all' ? 'まだありません。学習すると自動で残ります。' : 'この種類の履歴は、まだありません。'}</p></div></div>`}
+    ${more ? '<button class="btn wide" id="hist-more">もっと前の履歴を見る</button>' : ''}`;
+  statWire(el); contWire(el);
+  for (const b of el.querySelectorAll('[data-hk]')) b.onclick = () => { histK = b.dataset.hk; histOpen = ''; render(); };
+  for (const b of el.querySelectorAll('[data-hid]')) b.onclick = () => { histOpen = histOpen.replace('+', '') === b.dataset.hid ? '' : b.dataset.hid; render(); };
+  for (const b of el.querySelectorAll('[data-hact]')) b.onclick = () => { if (b.dataset.hact === 'all') { histOpen += '+'; return render(); } const [d, n] = histOpen.replace('+', '').split('#'), i = (S.log[d] || [])[+n]; if (i) histGo(i, b.dataset.hact); };
+  if (more) $('hist-more').onclick = () => { histN += 30; render(); };
+}
 function renderStats() {
+  if (statSeg === 'hist') return renderHist();
   const el = $('s-stats'), t = today(), days = [];
   for (let i = 13; i >= 0; i--) days.push(addTo(t, -i));
   const per = days.map(d => { const its = S.log[d] || []; let nw = 0, rv = 0, ans = 0, ok = 0; for (const i of its) { if (i.t === 'new') nw += i.c; if (i.t === 'rev') { rv += i.c; ans += i.c; ok += i.ok; } if (i.t === 'test') { ans += i.c; ok += i.ok; } } return { d, nw, rv, ans, ok }; });
   const mx = Math.max(10, ...per.map(p => p.nw + p.rv));
   let A = 0, O = 0, N = 0; for (const its of Object.values(S.log)) for (const i of its) { if (i.t === 'rev' || i.t === 'test') { A += i.c; O += i.ok; } if (i.t === 'new') N += i.c; }
   const all = WORDS.length || 1, done = WORDS.filter(learned).length;
-  const accColor = v => v >= 90 ? 'var(--green)' : v >= 70 ? 'var(--orange)' : 'var(--red)';
-  const hist = Object.keys(S.log).sort().reverse().slice(0, 30);
-  el.innerHTML = `<h1>記録</h1>
+  el.innerHTML = `${statHead()}
     <div class="kpis" style="margin-bottom:22px">
       <div class="kpi"><b>${Math.round(done / all * 100)}%</b><span>覚えた（${done}/${WORDS.length}）</span></div>
       <div class="kpi"><b>${A ? Math.round(O / A * 100) + '%' : '-'}</b><span>正答率（${A}問）</span></div>
@@ -1113,8 +1151,8 @@ function renderStats() {
       <div class="legend"><span><i style="background:var(--blue)"></i>新規暗記</span><span><i style="background:var(--green)"></i>復習</span><span>最大 ${mx}語</span></div>
       <h2 style="font-size:13px;color:var(--sub);margin:16px 0 0">正答率（復習・テスト）</h2>
       <div class="acc">${per.map(p => p.ans ? `<span style="color:${accColor(Math.round(p.ok / p.ans * 100))}">${Math.round(p.ok / p.ans * 100)}</span>` : '<span class="sub">-</span>').join('')}</div>
-    </div><div class="foot">合計：新規暗記 ${N}語 ／ 復習とテスト ${A}問</div></div>
-    <div class="group"><h2>これまでの記録</h2><div class="card pad">${hist.length ? hist.map(k => `<div class="log-day">${dlabel(k)}${k === t ? '（今日）' : ''}</div>` + S.log[k].map(i => `<div class="log-line">・${esc(logLine(i))}</div>`).join('')).join('') : '<span class="sub">まだありません。学習すると自動で記録されます。</span>'}</div></div>`;
+    </div><div class="foot">合計：新規暗記 ${N}語 ／ 復習とテスト ${A}問</div></div>`;
+  statWire(el);
 }
 
 // =====================================================================
@@ -1178,6 +1216,7 @@ ${['a', 'b'].map(g => `      <div class="row"><div class="grow">${OFFN[g]}の音
       ${P.off ? '<li>好きなときに、ホームの「復習する」を押す</li>' : '<li>毎日ホームの「今日の分をはじめる」を押す（復習 → 新しい単語の順）</li>'}
       <li>紙で勉強した日は「学習 → 記録する」で範囲と結果を入れる</li>
       <li>手がふさがっているときは「学習 → 聞く」で、範囲と読み方を選んで流す</li>
+      <li>前にやったテストの結果と間違えた単語は「記録 → 履歴」で見て、そこからもう一度できる</li>
       <li>途中でやめても、ホームの「途中のもの → つづきから」で、同じ順番のまま再開できる</li>
       <li>間違えた単語は「苦手」にたまるので、「苦手だけテスト」で仕上げる</li>
     </ol><p class="sub small" style="margin:12px 0 0">キーボード：Enter で答え合わせ・次へ、← → で前後、Space で発音、Esc でやめる。スマホは「見る」の画面を左右にスワイプ。</p></div></div>
@@ -1371,9 +1410,9 @@ function startReview(after, max) {   // max：計画なしのとき、古い順�
 }
 // テスト
 function startTestRange(a, b, order) { let items = WORDS.filter(e => e.n >= a && e.n <= b); if (order === 'r') shuffle(items); startTest(items, `テスト No.${a}〜${b}`, [a, b]); }
-function startTest(items, label, ab) {
+function startTest(items, label, ab, dir) {
   if (!items.length) return toast('出題できる単語がありません');
-  Z = { kind: 'test', label, ab, dir: S.set.dir === 'je' ? 'je' : 'ej', phase: 'ask', set: items, queue: items.slice(), total: items.length, wrong: [], results: [], done: false, tried: new Set(), ans: 0 };
+  Z = { kind: 'test', label, ab, dir: (dir || S.set.dir) === 'je' ? 'je' : 'ej', phase: 'ask', set: items, queue: items.slice(), total: items.length, wrong: [], results: [], done: false, tried: new Set(), ans: 0 };
   preload(items.slice(0, 20)); openSession(); draw();
 }
 
@@ -1403,6 +1442,7 @@ function draw() {
         <div class="res" id="z-res"></div><div class="ans" id="z-ans"></div>
         <div class="acts"><button class="btn pri" id="z-check">${ic('check')}答え合わせ</button>
           <button class="btn hide" id="z-fix">${ic('circle-check')}正解にする</button>
+          <button class="btn hide" id="z-unfix">${ic('x')}やっぱり不正解にする</button>
           <button class="btn bad hide" id="z-add">${ic('bookmark-plus')}苦手に入れる</button>
           <button class="btn pri hide" id="z-next">${ic('arrow-right')}次へ</button></div>`}
       <div class="keys">${see ? '<kbd>←</kbd><kbd>→</kbd> 前後　<kbd>Space</kbd> 発音　<kbd>Esc</kbd> やめる' : '<kbd>Enter</kbd> 答え合わせ・次へ　<kbd>Esc</kbd> やめる'}</div>
@@ -1421,7 +1461,7 @@ function draw() {
     $('z-info').classList.add('hide');
     Z.done = false;
     $('z-form').onsubmit = ev => { ev.preventDefault(); check(); };
-    $('z-check').onclick = check; $('z-next').onclick = next; $('z-fix').onclick = fix; $('z-add').onclick = () => { addWeak(Z.last.w); $('z-add').disabled = true; $('z-add').innerHTML = ic('bookmark-check') + '苦手に入れました'; window.lucideFill && window.lucideFill(); $('z-next').focus(); };
+    $('z-check').onclick = check; $('z-next').onclick = next; $('z-fix').onclick = fix; $('z-unfix').onclick = unfix; $('z-add').onclick = () => { addWeak(Z.last.w); $('z-add').disabled = true; $('z-add').innerHTML = ic('bookmark-check') + '苦手に入れました'; window.lucideFill && window.lucideFill(); $('z-next').focus(); };
     const inp = $('z-in'); inp.focus({ preventScroll: true }); try { inp.scrollIntoView({ block: 'center' }); } catch (x) {}
   }
 }
@@ -1500,7 +1540,9 @@ function check() {
   contSave();
 }
 function fix() {   // 漢字の変換ミスなど、自分で正解と判断したとき
-  const e = Z.last, u = Z.undo || {};
+  const e = Z.last, u = Z.undo || {}, r0 = Z.results[Z.results.length - 1];
+  Z.was = { queue: Z.queue.slice(), wrong: Z.wrong.slice(), prog: S.prog[e.n] ? { ...S.prog[e.n] } : null, weak: isWeak(e.w), miss: missOf(e), r: !u.again && r0, text: $('z-ans').textContent, add: !$('z-add').classList.contains('hide') };   // 「やっぱり不正解にする」で、ここに戻す
+  $('z-unfix').classList.remove('hide'); $('z-ans').textContent = Z.was.text.replace(/（(最後にもう一度|苦手に入れました)[^）]*）$/, '');
   if (Z.kind !== 'new' && S.set.retry) { const i = Z.queue.lastIndexOf(e); if (i >= 0) Z.queue.splice(i, 1); }
   if (u.again && Z.kind === 'new') { const i = Z.queue.lastIndexOf(e); if (i >= 0) Z.queue.splice(i, 1); }
   if (u.again) { $('z-res').textContent = '正解（自分で判定）'; $('z-res').className = 'res ok'; $('z-ans').textContent = '正解：' + (Z.dir === 'je' ? e.w : e.m); $('z-fix').classList.add('hide'); $('z-next').focus(); return contSave(); }
@@ -1518,14 +1560,30 @@ function fix() {   // 漢字の変換ミスなど、自分で正解と判断し�
   $('z-res').textContent = '正解（自分で判定）'; $('z-res').className = 'res ok';
   $('z-fix').classList.add('hide'); $('z-add').classList.add('hide'); $('z-next').focus(); contSave();
 }
+function unfix() {   // 「正解にする」を取り消して、押す前の状態に戻す
+  const e = Z && Z.last, w = Z && Z.was; if (!w) return; Z.was = null;
+  Z.queue = w.queue; Z.wrong = w.wrong; if (w.r) w.r.ok = false;
+  if (Z.kind === 'rev') { if (w.prog) S.prog[e.n] = w.prog; else delete S.prog[e.n]; if (w.weak) addWeak(e.w); else delWeak(e.w); }
+  if (w.miss) S.miss[e.n] = w.miss; else if (S.miss) delete S.miss[e.n]; save();
+  $('z-res').textContent = '不正解'; $('z-res').className = 'res ng'; $('z-ans').textContent = w.text;
+  $('z-unfix').classList.add('hide'); $('z-fix').classList.remove('hide'); if (w.add) $('z-add').classList.remove('hide');
+  $('z-next').focus(); contSave();
+}
 function finishAsk() {
   if (Z.kind === 'new') {
     const t = today(); for (const e of Z.set) setProg(e.n, { start: t, box: 0, due: plus(1), done: false, nw: t });
     Z.R.done += Z.set.length; const ns = Z.set.map(e => e.n); logAdd({ t: 'new', a: Math.min(...ns), b: Math.max(...ns), c: ns.length });
     if (nextSet()) return;
-  } else if (Z.kind === 'rev') logAdd({ t: 'rev', c: Z.total, ok: Z.total - Z.wrong.length });
-  else if (Z.kind === 'test') { const ns = Z.set.map(e => e.n); logAdd({ t: 'test', a: Math.min(...ns), b: Math.max(...ns), c: Z.total, ok: Z.total - Z.wrong.length }); }
+  } else if (Z.kind === 'rev') revLog();
+  else if (Z.kind === 'test') testLog();
   contDel(Z.cid); Z.phase = 'end'; draw();
+}
+// 履歴に残す。wr：間違えた単語、ws：番号の範囲ぜんぶではないテスト（苦手テストなど）の単語
+const ws = l => l.map(e => lc(e.w));
+function revLog() { const c = Z.results.length; if (c) logAdd({ t: 'rev', c, ok: c - Z.wrong.length, wr: ws(Z.wrong) }); }
+function testLog() {
+  const ns = nums(Z.set), a = Math.min(...ns), b = Math.max(...ns), part = WORDS.filter(e => e.n >= a && e.n <= b).length !== ns.length;
+  logAdd({ t: 'test', a, b, c: Z.total, ok: Z.total - Z.wrong.length, wr: ws(Z.wrong), dir: Z.dir, ord: sorted(ns) ? 's' : 'r', ...(part || !/^テスト No/.test(Z.label || '') ? { lab: Z.label, ws: ws(Z.set) } : {}) });
 }
 function drawEnd() {
   const k = Z.kind, wrong = k === 'new' ? [] : Z.wrong;
@@ -1552,6 +1610,7 @@ function drawEnd() {
   (more ? $('e-more') : $('e-home')).focus();
 }
 function quit() {
+  if (Z && Z.kind === 'rev' && Z.phase !== 'end') revLog();   // 復習は、途中でやめても答えた分を履歴に残す
   const c = Z && Z.cid && S.cont && S.cont[Z.cid]; closeSession();
   if (c) toast('保存しました。「途中のもの」からつづきができます');
 }
@@ -1653,7 +1712,7 @@ async function lisEn(text, tok) {
   return lisTTS(text, 'en');
 }
 function lisStart(items, c) {   // c：つづきから（items は前の順番のまま）
-  ++sayId; stopAudio(); LS = { base: items, items: !c && S.lis.ord === 'r' ? shuffle(items.slice()) : items.slice(), i: c ? Math.min(c.i, items.length - 1) : 0, r: 0, tok: 0, on: false, pat: LP[S.lis.pat], round: c ? c.round || 1 : 1 };
+  ++sayId; stopAudio(); LS = { base: items, items: !c && S.lis.ord === 'r' ? shuffle(items.slice()) : items.slice(), i: c ? Math.min(c.i, items.length - 1) : 0, r: 0, tok: 0, on: false, pat: LP[S.lis.pat], round: c ? c.round || 1 : 1, r0: c ? c.round || 1 : 1 };
   try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}   // iPhone は、押した瞬間に一度使うと、あとから自動で話せる
   Z = { kind: 'listen', phase: 'listen', cid: c && c.id, lab: c ? c.lab : `聞く No.${S.rng.lis[0]}〜${S.rng.lis[1]}${{ weak: '（苦手だけ）', yet: '（まだの単語）' }[S.lis.tg] || ''}` }; openSession(); lisDraw(); lisPlay();
   try { const m = navigator.mediaSession; if (m) for (const [k, f] of [['play', lisPlay], ['pause', lisPause], ['nexttrack', () => lisMove(1)], ['previoustrack', () => lisMove(-1)]]) m.setActionHandler(k, f); } catch (e) {}
@@ -1700,11 +1759,12 @@ async function lisPlay() {
 function lisPause() { if (!LS || !LS.on) return; LS.on = false; LS.tok++; if (player) player.onpause = null; stopAudio(); lisMark(''); lisBtn(); lisWake(false); }
 function lisMove(d) { if (!LS) return; const on = LS.on, n = LS.items.length; lisPause(); LS.r = 0; LS.i = S.lis.loop ? (LS.i + d + n) % n : Math.max(0, Math.min(n - 1, LS.i + d)); lisDraw(); if (on) setTimeout(() => { if (LS && !LS.on) lisPlay(); }, 120); }
 function lisEnd() {
-  LS.on = false; LS.tok++; lisWake(false); lisBtn(); const it = LS.base; contDel(Z && Z.cid); if (Z) { Z.cid = null; Z.phase = 'end'; }
+  LS.on = false; LS.tok++; lisWake(false); lisBtn(); const it = LS.base; lisLog(LS.round - LS.r0 + 1); contDel(Z && Z.cid); if (Z) { Z.cid = null; Z.phase = 'end'; }
   sess.innerHTML = `<div class="done-card"><div class="big">${it.length}語</div><p class="sub" style="margin:8px 0 20px">最後まで聞きました</p><div class="flex" style="justify-content:center"><button class="btn pri" id="e-home">ホームに戻る</button><button class="btn" id="i-again">${ic('play')}もう1周聞く</button></div></div>`;
   $('e-home').onclick = () => { lisClose(); go('home'); }; $('i-again').onclick = () => lisStart(it);
 }
-function lisClose() { contSave(); const kept = Z && Z.cid && S.cont && S.cont[Z.cid]; if (LS) { LS.tok++; LS.on = false; } LS = null; if (player) player.onended = player.onpause = player.onerror = null; lisWake(false); try { const m = navigator.mediaSession; if (m) { m.metadata = null; m.playbackState = 'none'; for (const k of ['play', 'pause', 'nexttrack', 'previoustrack']) m.setActionHandler(k, null); } } catch (e) {} closeSession(); if (kept) toast('保存しました。「途中のもの」からつづきができます'); }
+function lisLog(k) { const ns = nums(LS.base); logAdd({ t: 'lis', a: Math.min(...ns), b: Math.max(...ns), c: ns.length, rd: k, lab: Z && Z.lab, ls: { ...S.lis }, ab: [...S.rng.lis] }); }
+function lisClose() { if (LS && Z && Z.phase !== 'end' && LS.round > LS.r0) lisLog(LS.round - LS.r0); contSave(); const kept = Z && Z.cid && S.cont && S.cont[Z.cid]; if (LS) { LS.tok++; LS.on = false; } LS = null; if (player) player.onended = player.onpause = player.onerror = null; lisWake(false); try { const m = navigator.mediaSession; if (m) { m.metadata = null; m.playbackState = 'none'; for (const k of ['play', 'pause', 'nexttrack', 'previoustrack']) m.setActionHandler(k, null); } } catch (e) {} closeSession(); if (kept) toast('保存しました。「途中のもの」からつづきができます'); }
 addEventListener('keydown', ev => {
   if (!LS || !Z || Z.kind !== 'listen' || (ev.target.tagName === 'BUTTON' && ev.key === ' ')) return;
   const f = { ' ': () => (LS.on ? lisPause() : lisPlay()), ArrowRight: () => lisMove(1), ArrowLeft: () => lisMove(-1), Escape: lisClose }[ev.key]; if (f && $('i-pp')) { ev.preventDefault(); f(); }
