@@ -234,7 +234,7 @@ const missOf = e => (S.miss && S.miss[e.n]) || 0;
 // テストの日に合わせる：次の復習がテストの日以降になるときは、テストの前日に入れる
 function fitDue(d, from) {
   const P = S.plan; from = from || today();
-  if (!S.set.fit || !P.test || d < P.test) return d;
+  if (P.off || !S.set.fit || !P.test || d < P.test) return d;
   const eve = addTo(P.test, -1);
   return addTo(from, 1) <= eve ? eve : d;
 }
@@ -268,6 +268,7 @@ function makePlan() {
   const inR = n => n >= P.from && n <= P.to;
   const unl = WORDS.filter(e => inR(e.n) && !known(e)).map(e => e.n);
   const learnedToday = Object.entries(S.prog).filter(([n, p]) => p.nw === t && inR(+n)).length;
+  if (P.off) return { err: '', rows: [], left: unl.length, days: 0, off: true };
   if (!P.test || days <= 0) return { err: 'テストの日を「設定」で決めると、毎日の予定が出ます。', rows: [], left: unl.length, days };
   const learnDays = days - P.final;
   const per = P.daily > 0 ? P.daily : (learnDays > 0 ? Math.ceil((unl.length + learnedToday) / learnDays) : 0);
@@ -286,6 +287,37 @@ function makePlan() {
   if (notDone > 0) err = `このペースだとテストまでに${notDone}語残ります。「1日の新しい単語」を増やしてください。`;
   else if (learnDays <= 0 && unl.length) err = '最後の総復習の日数を減らさないと、新しい単語を覚える日がありません。';
   return { rows, per, left: unl.length, days, learnDays, lastNew, err };
+}
+// 計画なし（自分のテンポ）：選んだ番号から、まだの単語を選んだ数だけ
+const OWN = [5, 10, 20, 30, 50, 100];
+function ownList() {
+  const P = S.plan, un = WORDS.filter(e => e.n >= P.from && e.n <= P.to && !known(e)), l = un.filter(e => e.n >= (S.set.ownAt || 0));
+  return (l.length ? l : un).slice(0, S.set.ownN || 10);
+}
+function startOwn() {
+  const l = ownList(); if (!l.length) return toast('まだの単語はもうありません');
+  startNew(l[0].n, l[l.length - 1].n, false); S.set.ownAt = l[0].n; save();   // 途中でやめても、次は残りから出る
+  Z.more = () => { const k = ownList(); return k.length ? [`つづけて${k.length}語覚える`, startOwn] : null; };
+}
+function startOwnRev() {
+  const n = S.set.ownR === undefined ? 20 : S.set.ownR; startReview(null, n); if (!Z) return;
+  Z.more = () => { const k = dueList().length; return k ? [`つづけて${n ? Math.min(n, k) : k}語復習する`, startOwnRev] : null; };
+}
+const ownNew = () => { const l = ownList(), un = WORDS.filter(e => !known(e)).length; return `<div class="group"><h2>新しく覚える</h2><div class="card pad">${l.length ? `
+    <div class="lf lf2"><label class="field">はじめの番号<input id="o-at" type="number" inputmode="numeric" value="${l[0].n}"></label><label class="field">何語<select id="o-n">${opt(OWN.map(v => [v, v + '語']), S.set.ownN || 10)}</select></label></div>
+    <p class="sub small" id="o-msg" style="margin:16px 0">${rng(l.map(e => e.n))}（まだの単語 ${l.length}語）</p>
+    <button class="btn pri wide" id="o-go">${ic('play')}覚える</button>` : `<p class="sub" style="margin:0">${un ? '設定した範囲に、まだの単語はもうありません' : '全部の単語を覚え始めました'}</p>`}</div></div>`; };
+const ownRev = () => { const d = dueList().length, n = S.set.ownR === undefined ? 20 : S.set.ownR; return `<div class="group"><h2>復習</h2><div class="card pad">
+    <p style="margin:0 0 ${d ? 16 : 0}px;font-weight:800">${d ? `忘れかけるころの単語が ${d}語` : '今、復習がいる単語はありません'}</p>
+    ${d ? `<label class="field">何語<select id="o-r">${opt([10, 20, 30, 50].map(v => [v, v + '語']).concat([[0, '全部']]), n)}</select></label><button class="btn pri wide" id="o-rgo" style="margin-top:16px">${ic('play')}復習する</button>` : ''}</div>
+    ${d ? '<div class="foot">期限はありません。残った分は、いつやっても大丈夫です。</div>' : ''}</div>`; };
+function ownWire() {
+  const msg = () => { const l = ownList(); $('o-msg').textContent = `${rng(l.map(e => e.n))}（まだの単語 ${l.length}語）`; };
+  if ($('o-go')) {
+    $('o-at').oninput = () => { S.set.ownAt = Math.max(0, +$('o-at').value || 0); save(); msg(); }; $('o-at').onchange = () => { const l = ownList(); if (l.length) $('o-at').value = l[0].n; };
+    $('o-n').onchange = () => { S.set.ownN = +$('o-n').value; save(); msg(); }; $('o-go').onclick = startOwn;
+  }
+  if ($('o-rgo')) { $('o-r').onchange = () => { S.set.ownR = +$('o-r').value; save(); }; $('o-rgo').onclick = startOwnRev; }
 }
 const rng = a => !a.length ? '' : a.length === 1 ? `No.${a[0]}` : `No.${a[0]}〜${a[a.length - 1]}`;
 
@@ -684,7 +716,7 @@ function route() {
 function go(t, seg) { if (seg) learnSeg = seg; if (location.hash === '#' + t) route(); else location.hash = t; }
 function render() {
   const due = dueList().length, b = $('badge-home');
-  b.textContent = due > 99 ? '99+' : due; b.classList.toggle('hide', !due);
+  b.textContent = due > 99 ? '99+' : due; b.classList.toggle('hide', !due || !!S.plan.off);
   ({ home: renderHome, learn: renderLearn, book: renderBook, weak: renderWeak, stats: renderStats, settings: renderSettings })[tab]();
   if (window.lucideFill) window.lucideFill();
 }
@@ -856,10 +888,15 @@ function renderHome() {
   const all = WORDS.length, lvc = [0, 0, 0, 0]; for (const e of WORDS) lvc[level(e)]++;
   const rc = recent(['new', 'rev', 'test', 'reg'], 2);
   const todayNew = r0 ? r0.nw : [], fin = r0 && r0.fin;
+  const off = !!S.plan.off, tl = S.log[today()] || [], sum = k => tl.reduce((a, i) => a + (i.t === k ? i.c : 0), 0);
   el.innerHTML = `
   <h1>${esc(APP)}</h1>
+  <div class="seg" role="group" aria-label="計画">${[[0, '計画あり'], [1, '計画なし']].map(([k, t]) => `<button data-off="${k}" aria-pressed="${off === !!k}">${t}</button>`).join('')}</div>
   ${IMPORTED ? '' : `<div class="group"><div class="card pad"><p style="margin:0 0 4px;font-weight:800">今はサンプルの${WORDS.length}語です</p><p class="sub" style="margin:0 0 12px">「設定 → 単語リスト」で自分のリストを読み込むと、全部の機能がそのまま使えます。</p><div class="flex"><button class="btn pri" id="h-import">${ic('upload')}単語リストを読み込む</button><button class="btn" id="h-id">IDで取り出す</button></div></div></div>`}
-  <div class="hero">
+  ${off ? `<div class="hero own">
+    <div class="date">今日 ${dlabel(today())}</div>
+    <div class="count"><div><b>${sum('new')}</b><span>今日覚えた</span></div><div><b>${sum('rev')}</b><span>今日復習した</span></div><div><b>${WORDS.filter(known).length}</b><span>始めた単語</span></div></div>
+  </div>${ownNew()}${ownRev()}` : `<div class="hero">
     <div class="date">今日 ${dlabel(today())}${S.plan.test && PL.days > 0 ? `　テストまであと${PL.days}日` : ''}</div>
     <div class="count">
       <div class="${due ? 'todo' : ''}"><b>${due}</b><span>復習</span></div>
@@ -874,7 +911,7 @@ function renderHome() {
   </div>
   <div class="group"><h2>明日 ${r1 ? dlabel(r1.d) : ''}</h2>
     <div class="card">${r1 ? `<div class="row"><span class="grow">復習</span><span class="val">${r1.rev}語</span></div><div class="row"><span class="grow">新しく覚える</span><span class="val">${r1.nw.length ? r1.nw.length + '語 ' + rng(r1.nw) : r1.fin ? '総復習 No.' + r1.fin[0] + '〜' + r1.fin[1] : '-'}</span></div>` : '<div class="row sub">予定はありません</div>'}</div>
-  </div>
+  </div>`}
   <div class="group"><h2>ぜんたいの進み具合</h2>
     <div class="card pad">
       <div class="meter">${[3, 2, 1, 0].map(i => `<i class="${LV[i].k}" style="width:${lvc[i] / all * 100}%"></i>`).join('')}</div>
@@ -884,7 +921,8 @@ function renderHome() {
   <div class="group"><h2>直近にやったこと</h2>
     <div class="card">${rc.length ? rc.map(i => `<div class="row"><span class="grow">${esc(logLine(i))}</span><span class="val small">${dlabel(i.d)}</span></div>`).join('') : '<div class="row sub">まだありません</div>'}</div>
   </div>`;
-  $('h-go').onclick = () => startToday();
+  for (const b of el.querySelectorAll('[data-off]')) b.onclick = () => { S.plan.off = b.dataset.off === '1'; save(); render(); };
+  if (off) ownWire(); else $('h-go').onclick = () => startToday();
   if ($('h-id')) $('h-id').onclick = () => { go('settings'); setTimeout(() => { const i = $('y-in') || $('y-now'); if (i) { i.scrollIntoView({ block: 'center' }); if (i.tagName === 'INPUT') i.focus(); } }, 50); };
   if ($('h-import')) $('h-import').onclick = () => { go('settings'); setTimeout(() => { const b = $('w-open'); if (b) { b.click(); $('w-box').scrollIntoView({ block: 'center' }); } }, 50); };
 }
@@ -927,7 +965,7 @@ function renderLearn() {
     </div>${rc.length ? `<div class="foot">直近：${rc.map(i => `${dlabel(i.d)} ${esc(logLine(i))}`).join('　／　')}</div>` : ''}</div>`;
   } else if (learnSeg === 'rev') {
     const due = dueList().length, ing = Object.values(S.prog).filter(p => !p.done).length;
-    body = `<div class="group"><h2>今日の復習</h2><div class="card pad">
+    body = S.plan.off ? ownRev() : `<div class="group"><h2>今日の復習</h2><div class="card pad">
       <p class="sub" style="margin:0 0 12px">覚えた日を0日目として、1・3・7・14・28日目に出ます。5回とも正解で「覚えた」。間違えたらその日からやり直しで、苦手単語帳に入ります。${S.set.fit && S.plan.test ? `次の復習がテストの日（${dlabel(S.plan.test)}）より後になる単語は、テストの前日に入れます。` : ''}</p>
       <div class="kpis" style="margin-bottom:14px"><div class="kpi" style="background:var(--card2)"><b>${due}</b><span>今日の復習</span></div><div class="kpi" style="background:var(--card2)"><b>${ing}</b><span>覚え中</span></div><div class="kpi" style="background:var(--card2)"><b>${WORDS.filter(learned).length}</b><span>覚えた</span></div></div>
       <button class="btn pri wide" id="r-go" ${due ? '' : 'disabled'}>${ic('play')}${due ? '復習スタート' : '今日の復習はありません'}</button>
@@ -947,7 +985,7 @@ function renderLearn() {
   } else {
     const PL = makePlan(), r0 = PL.rows[0], dn = r0 && r0.nw.length ? [r0.nw[0], r0.nw[r0.nw.length - 1]] : S.rng.learn;
     body = `<div class="group"><h2>今日やった範囲を登録</h2><div class="card pad">
-      <p class="sub" style="margin:0 0 12px">紙の単語帳などで勉強した範囲と結果を入れると、復習の予定とプランが変わります。</p>
+      <p class="sub" style="margin:0 0 12px">紙の単語帳などで勉強した範囲と結果を入れると、復習${S.plan.off ? 'に入ります' : 'の予定と計画が変わります'}。</p>
       <div class="flex" style="align-items:flex-end">
         <label class="field">はじめ<input id="g-a" type="number" inputmode="numeric" value="${dn[0]}"></label>
         <label class="field">おわり<input id="g-b" type="number" inputmode="numeric" value="${dn[1]}"></label>
@@ -972,11 +1010,11 @@ function renderLearn() {
   if (learnSeg === 'new') {
     $('l-go').onclick = () => { const [a, b] = readRange('l-a', 'l-b'); S.rng.learn = [a, b]; S.set.size = +$('l-size').value; S.set.lorder = $('l-ord').value; S.set.inc = $('l-inc').checked; save(); startNew(a, b, S.set.inc); };
   } else if (learnSeg === 'rev') {
-    $('r-go').onclick = () => startReview(null);
+    if (S.plan.off) ownWire(); else $('r-go').onclick = () => startReview(null);
   } else if (learnSeg === 'test') {
     $('t-go').onclick = () => { const [a, b] = readRange('t-a', 't-b'); S.rng.test = [a, b]; S.set.order = $('t-o').value; S.set.dir = $('t-d').value; save(); startTestRange(a, b, S.set.order); };
   } else if (learnSeg === 'reg') {
-    const INFO = { new: '今日はじめて覚えた単語として、明日（1日目）から復習に入れます。', perfect: '3日目の復習から始めます（1日目は飛ばす）。', weak: '苦手単語帳の単語は明日から、それ以外は3日目から復習します。', more: '全部、明日（1日目）から復習します。', zero: '覚えた記録を消して苦手単語帳に入れ、プランの「新しく覚える」にもう一度入れます。' };
+    const INFO = { new: '今日はじめて覚えた単語として、明日（1日目）から復習に入れます。', perfect: '3日目の復習から始めます（1日目は飛ばす）。', weak: '苦手単語帳の単語は明日から、それ以外は3日目から復習します。', more: '全部、明日（1日目）から復習します。', zero: '覚えた記録を消して苦手単語帳に入れ、「新しく覚える」にもう一度入れます。' };
     const info = () => { $('g-info').textContent = '→ ' + INFO[$('g-r').value]; }; $('g-r').onchange = info; info();
     $('g-go').onclick = () => {
       const [a, b] = readRange('g-a', 'g-b'), r = $('g-r').value, t = today(), tg = WORDS.filter(e => e.n >= a && e.n <= b);
@@ -1090,15 +1128,16 @@ function renderSettings() {
       <div class="row"><div class="grow warn">預けたデータを消す<div class="sub small">この端末のデータは残ります</div></div><button class="btn sm bad" id="y-del">消す</button></div>`
       : `<div class="pad">${idForm('<button class="btn sm pri" type="submit" id="y-new">新しく作る</button><button class="btn sm" type="button" id="y-get">取り出す</button>')}<p class="small warn" id="y-msg" role="status" style="margin:8px 0 0">${esc(syMsg)}</p></div>`}
     </div><div class="foot">${SY ? `ほかの端末で「設定 → ID」を開き、${SY.pw ? '同じIDとパスワード' : 'このID'}を入れて「取り出す」を押すと、単語リスト・記録・苦手が出てきます。${SY.pw ? 'パスワードを忘れると取り出せないので、メモを残してください。' : 'IDを知っている人はだれでも見られるので、人に教えないでください。'}` : '好きなIDとパスワードを決めて「新しく作る」。ほかの端末では、同じものを入れて「取り出す」。単語リスト・記録・苦手・設定が出てきます。ほかのサイトで使っているパスワードは入れないでください。前に作った16文字のIDは、パスワードを空のままで「取り出す」を押してください。'}データは暗号にしてから、外部の無料サービス（MantleDB）に預けます。</div></div>
-    <div class="group"><h2>テストとプラン</h2><div class="card">
-      <div class="row"><label for="p-test">テストの日</label><input id="p-test" type="date" value="${esc(P.test)}"></div>
+    <div class="group"><h2>${P.off ? '進め方' : 'テストと計画'}</h2><div class="card">
+      <div class="row"><div class="grow"><label for="p-on">毎日の計画を立てる</label><div class="sub small">切ると、自分のテンポで進める「計画なし」になります</div></div><input type="checkbox" class="switch" id="p-on" ${P.off ? '' : 'checked'}></div>
+      ${P.off ? '' : `<div class="row"><label for="p-test">テストの日</label><input id="p-test" type="date" value="${esc(P.test)}"></div>`}
       <div class="row"><label>範囲</label><input id="p-a" type="number" inputmode="numeric" value="${P.from}" aria-label="範囲のはじめ"><span class="sub">〜</span><input id="p-b" type="number" inputmode="numeric" value="${P.to}" aria-label="範囲のおわり"></div>
-      <div class="row"><label for="p-d">1日の新しい単語</label><input id="p-d" type="number" inputmode="numeric" placeholder="自動" value="${P.daily || ''}"></div>
-      <div class="row"><label for="p-f">最後の総復習</label><select id="p-f">${[0, 2, 3, 5, 7].map(v => `<option value="${v}" ${P.final == v ? 'selected' : ''}>${v ? v + '日' : 'なし'}</option>`).join('')}</select></div>
+      ${P.off ? '' : `<div class="row"><label for="p-d">1日の新しい単語</label><input id="p-d" type="number" inputmode="numeric" placeholder="自動" value="${P.daily || ''}"></div>
+      <div class="row"><label for="p-f">最後の総復習</label><select id="p-f">${[0, 2, 3, 5, 7].map(v => `<option value="${v}" ${P.final == v ? 'selected' : ''}>${v ? v + '日' : 'なし'}</option>`).join('')}</select></div>`}
       <div class="row"><label for="p-kx">苦手単語以外は全部覚えた</label><input type="checkbox" class="switch" id="p-kx" ${S.knownEx ? 'checked' : ''}></div>
-      <div class="row"><label for="p-fit">最後の復習をテストの前日に入れる</label><input type="checkbox" class="switch" id="p-fit" ${S.set.fit ? 'checked' : ''}></div>
+      ${P.off ? '' : `<div class="row"><label for="p-fit">最後の復習をテストの前日に入れる</label><input type="checkbox" class="switch" id="p-fit" ${S.set.fit ? 'checked' : ''}></div>`}
       <div class="row"><label for="p-re">間違えた単語を最後にもう一度出す</label><input type="checkbox" class="switch" id="p-re" ${S.set.retry ? 'checked' : ''}></div>
-    </div><div class="foot">${PL ? (PL.err ? `<span class="warn">${esc(PL.err)}</span>` : `まだ覚えていない ${PL.left}語 → 1日 ${PL.per}語ずつ${PL.lastNew ? `、${dlabel(PL.lastNew.d)}に新しい単語が終わります` : ''}。`) : ''}「1日の新しい単語」を空欄にすると、テストの日に合わせて自動で割り振ります。</div></div>
+    </div><div class="foot">${P.off ? `まだ覚えていない ${PL ? PL.left : 0}語。計画なしなので、ホームで番号と数を選んで進めます。` : `${PL ? (PL.err ? `<span class="warn">${esc(PL.err)}</span>` : `まだ覚えていない ${PL.left}語 → 1日 ${PL.per}語ずつ${PL.lastNew ? `、${dlabel(PL.lastNew.d)}に新しい単語が終わります` : ''}。`) : ''}「1日の新しい単語」を空欄にすると、テストの日に合わせて自動で割り振ります。`}</div></div>
     ${PL && PL.rows.length ? `<div class="group"><h2>テストまでの予定</h2><div class="card">${PL.rows.map((r, i) => `<div class="row"><span style="width:6.6em;flex:none;font-weight:${i < 2 ? 900 : 600};color:${i === 0 ? 'var(--blue)' : 'inherit'}">${dlabel(r.d)}</span><span class="grow sub small">${r.nw.length ? `新しく ${r.nw.length}語 ${rng(r.nw)}` : r.fin ? `総復習 No.${r.fin[0]}〜${r.fin[1]}` : '新しい単語なし'}</span><span class="val">${r.nw.length + r.rev}語</span></div>`).join('')}</div><div class="foot">右の数は、その日の新しい単語と復習の合計です。</div></div>` : ''}
     <div class="group"><h2>単語リスト</h2><div class="card">
       <div class="row"><span class="grow" style="flex:none">今のリスト</span><span class="val" style="flex:1;text-align:right">${IMPORTED ? '読み込んだリスト' : 'サンプル'}・${WORDS.length}語（No.${MINN}〜${MAXN}）</span></div>
@@ -1128,20 +1167,21 @@ ${['a', 'b'].map(g => `      <div class="row"><div class="grow">${OFFN[g]}の音
     <div id="d-box" class="card pad hide" style="margin-top:10px"><div class="flex"><label class="btn sm pri" style="cursor:pointer">${ic('file-up')}ファイルを選ぶ<input id="d-pick" type="file" accept=".json,application/json,text/plain" class="hide"></label><button class="btn sm" id="d-copy">${ic('copy')}今のデータをコピー</button></div><p class="sub small" style="margin:12px 0 4px">コピーした文字を貼って戻すこともできます</p><textarea id="d-text" rows="4" aria-label="バックアップの文字"></textarea><button class="btn sm" id="d-load" style="margin-top:10px">貼った文字から戻す</button></div>
     <div class="foot">保存先はこの端末のブラウザの中です。Safari で開いた画面と、ホーム画面に追加したアプリでは、保存先が別になることがあります。いつも同じほうで開いてください。</div></div>
     <div class="group"><h2>使い方</h2><div class="card pad"><ol style="margin:0;padding-left:1.3em;font-weight:600;line-height:1.8">
-      <li>「設定」でテストの日と1日の新しい単語の数を決める</li>
+      ${P.off ? '<li>ホームで、はじめの番号と数を選んで「覚える」を押す</li>' : '<li>「設定」でテストの日と1日の新しい単語の数を決める</li>'}
       <li>もう覚えている単語は「学習 → 記録する」で登録する</li>
-      <li>毎日ホームの「今日の分をはじめる」を押す（復習 → 新しい単語の順）</li>
+      ${P.off ? '<li>好きなときに、ホームの「復習する」を押す</li>' : '<li>毎日ホームの「今日の分をはじめる」を押す（復習 → 新しい単語の順）</li>'}
       <li>紙で勉強した日は「学習 → 記録する」で範囲と結果を入れる</li>
       <li>手がふさがっているときは「学習 → 聞く」で、範囲と読み方を選んで流す</li>
       <li>間違えた単語は「苦手」にたまるので、「苦手だけテスト」で仕上げる</li>
     </ol><p class="sub small" style="margin:12px 0 0">キーボード：Enter で答え合わせ・次へ、← → で前後、Space で発音、Esc でやめる。スマホは「見る」の画面を左右にスワイプ。</p></div></div>
     <div class="group"><h2>アプリ</h2><div class="card"><div class="row"><div class="grow">${esc(verLabel(VER))}<div class="sub small" id="u-msg">新しい版が出ると、開いたときに自動で切りかわります</div></div><button class="btn sm" id="u-go">確かめる</button></div></div></div>`;
   $('v-sel').value = S.set.voice; if ($('v-sel').value !== S.set.voice) $('v-sel').value = 'rec';
-  const P2 = () => { const [a, b] = readRange('p-a', 'p-b'); S.plan = { test: $('p-test').value, from: a, to: b, daily: Math.max(0, num('p-d', 0)), final: +$('p-f').value }; save(); render(); };
-  ['p-test', 'p-a', 'p-b', 'p-d', 'p-f'].forEach(id => $(id).onchange = P2);
-  $('p-kx').onchange = () => { S.knownEx = $('p-kx').checked; save(); toast(S.knownEx ? '苦手単語だけを新しく覚えるプランにしました' : '元に戻しました'); render(); };
+  const P2 = () => { const [a, b] = readRange('p-a', 'p-b'); S.plan = { ...S.plan, from: a, to: b, ...(S.plan.off ? {} : { test: $('p-test').value, daily: Math.max(0, num('p-d', 0)), final: +$('p-f').value }) }; save(); render(); };
+  ['p-test', 'p-a', 'p-b', 'p-d', 'p-f'].forEach(id => { if ($(id)) $(id).onchange = P2; });
+  $('p-on').onchange = () => { S.plan.off = !$('p-on').checked; save(); render(); };
+  $('p-kx').onchange = () => { S.knownEx = $('p-kx').checked; save(); toast(S.knownEx ? '苦手単語だけを新しく覚えるようにしました' : '元に戻しました'); render(); };
   $('v-auto').onchange = () => { S.set.auto = $('v-auto').checked; save(); };
-  $('p-fit').onchange = () => { S.set.fit = $('p-fit').checked; save(); };
+  if ($('p-fit')) $('p-fit').onchange = () => { S.set.fit = $('p-fit').checked; save(); };
   $('p-re').onchange = () => { S.set.retry = $('p-re').checked; save(); };
   $('v-sel').onchange = () => { S.set.voice = $('v-sel').value; save(); say('produce'); };
   $('v-rate').onchange = () => { S.set.rate = +$('v-rate').value; save(); say('produce'); };
@@ -1257,8 +1297,9 @@ function nextSet() {
 // 見るだけ（苦手の見直し）
 function startSee(items) { if (!items.length) return; Z = { kind: 'see', phase: 'see', set: items, i: 0, results: [] }; preload(items.slice(0, 20)); openSession(); draw(); }
 // 復習
-function startReview(after) {
-  const items = shuffle(dueList().map(n => BYN[n]));
+function startReview(after, max) {   // max：計画なしのとき、古い順にこの数だけ（0は全部）
+  let l = dueList(); if (max) l = l.sort((a, b) => (S.prog[a].due < S.prog[b].due ? -1 : S.prog[a].due > S.prog[b].due ? 1 : a - b)).slice(0, max);
+  const items = shuffle(l.map(n => BYN[n]));
   if (!items.length) { if (after) after(); return; }
   Z = { kind: 'rev', dir: 'ej', phase: 'ask', set: items, queue: items.slice(), total: items.length, wrong: [], results: [], done: false, after, tried: new Set(), ans: 0 };
   preload(items.slice(0, 20)); openSession(); draw();
@@ -1423,7 +1464,8 @@ function finishAsk() {
 function drawEnd() {
   const k = Z.kind, wrong = k === 'new' ? [] : Z.wrong;
   const big = k === 'new' ? `${Z.R.done}語` : `${Z.total - Z.wrong.length}/${Z.total}`;
-  const msg = k === 'new' ? `No.${Z.R.a}〜${Z.R.b} が終わりました。明日から復習に出ます。` : k === 'rev' ? (wrong.length ? '間違えた単語は苦手に入れて、明日また出します。' : '全部正解です。') : (wrong.length ? '間違えた単語を苦手に入れておきましょう。' : '全部正解です。');
+  const msg = k === 'new' ? `No.${Z.R.a}〜${Z.R.b} が終わりました。${S.plan.off ? '忘れかけるころに、復習に出ます。' : '明日から復習に出ます。'}` : k === 'rev' ? (wrong.length ? (S.plan.off ? '間違えた単語は苦手に入れました。あとでまた復習に出ます。' : '間違えた単語は苦手に入れて、明日また出します。') : '全部正解です。') : (wrong.length ? '間違えた単語を苦手に入れておきましょう。' : '全部正解です。');
+  const more = Z.more && S.plan.off ? Z.more() : null;
   sess.innerHTML = `<div class="done-card">
     <div class="sub">${k === 'new' ? '新しく覚える' : k === 'rev' ? '復習' : esc(Z.label || 'テスト')}</div>
     <div class="big" style="margin:8px 0">${big}</div>
@@ -1432,14 +1474,16 @@ function drawEnd() {
     <div class="flex" style="justify-content:center;margin-top:18px">
       ${wrong.length && wrong.some(e => !isWeak(e.w)) ? `<button class="btn bad" id="e-all">${ic('bookmark-plus')}全部苦手に入れる</button>` : ''}
       ${Z.after ? `<button class="btn pri" id="e-after">${ic('arrow-right')}今日の新しい単語へ</button>` : ''}
-      <button class="btn ${Z.after ? '' : 'pri'}" id="e-home">${ic('house')}ホームに戻る</button>
+      ${more ? `<button class="btn pri" id="e-more">${ic('play')}${more[0]}</button>` : ''}
+      <button class="btn ${Z.after || more ? '' : 'pri'}" id="e-home">${ic('house')}ホームに戻る</button>
     </div></div>`;
   window.lucideFill && window.lucideFill();
   sess.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { addWeak(wrong[+b.dataset.w].w); drawEnd(); });
   if ($('e-all')) $('e-all').onclick = () => { wrong.forEach(e => addWeak(e.w)); drawEnd(); };
   if ($('e-after')) $('e-after').onclick = () => { const f = Z.after; Z.after = null; f(); };
+  if (more) $('e-more').onclick = () => more[1]();
   $('e-home').onclick = () => { closeSession(); go('home'); };
-  $('e-home').focus();
+  (more ? $('e-more') : $('e-home')).focus();
 }
 function quit() {
   if (Z && Z.kind === 'new' && Z.R.done) toast(`終わったセット（${Z.R.done}語）は保存しました`);
