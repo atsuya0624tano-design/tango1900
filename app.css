@@ -308,3 +308,9 @@ textarea{width:100%;font-size:14px;font-family:ui-monospace,Menlo,monospace}
 .hero.own .count{margin-bottom:0}
 .lf.lf2{grid-template-columns:1fr 1fr;gap:16px;margin-top:0}
 .lf.lf2 input{text-align:left}
+
+/* 途中のもの */
+.cont .row{gap:8px;padding-top:16px;padding-bottom:16px}
+.cont .grow{min-width:0}
+.cont b{font-weight:800}
+.cont .icon-btn.warn{width:auto;padding:0 8px;font-weight:800;font-size:15px}

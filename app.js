@@ -49,6 +49,7 @@ const DEF = () => ({
   plan: { test: plusDays(30), from: MINN, to: MAXN, daily: 0, final: 3 },
   knownEx: false,
   miss: {},             // { 番号: 間違えた回数 }
+  cont: {},             // 途中のもの { id: {k, at, lab, sub, …} }
   set: { auto: true, voice: 'rec', rate: 0.9, size: 10, order: 'r', inc: false, dir: 'ej', retry: true, fit: true, lorder: 's', wsort: 'n' },
   rng: { learn: [MINN, Math.min(MAXN, MINN + 99)], test: [MINN, Math.min(MAXN, MINN + 99)], weak: [MINN, MAXN], lis: [MINN, Math.min(MAXN, MINN + 99)] },
   lis: { pat: 'eje', rep: 1, gap: 'm', ord: 's', tg: 'all', loop: false, rate: 1 },   // 聞く
@@ -71,9 +72,10 @@ const kv = (() => {
   return { get: k => tx('readonly', st => st.get(k)), set: (k, v) => tx('readwrite', st => st.put(v, k)), del: k => tx('readwrite', st => st.delete(k)) };
 })();
 let kvOn = false, kvT = 0, savedAt = 0;   // kvOn：起動時の読み込みが終わるまでは、広い場所へ書かない
-function save() {
+function save(local) {   // local：この端末の中だけ（聞くモードのように続けて何度も保存するとき）
   S.t = Date.now(); let ok = true;
   try { localStorage.setItem(KEY, JSON.stringify(S)); savedAt = S.t; } catch (e) { ok = false; }
+  if (local === true && ok) return;
   if (kvOn) { clearTimeout(kvT); kvT = setTimeout(() => saveKv(ok), ok ? 400 : 0); }
   syncSoon();
 }
@@ -297,8 +299,9 @@ function ownList() {
 function startOwn() {
   const l = ownList(); if (!l.length) return toast('まだの単語はもうありません');
   startNew(l[0].n, l[l.length - 1].n, false); S.set.ownAt = l[0].n; save();   // 途中でやめても、次は残りから出る
-  Z.more = () => { const k = ownList(); return k.length ? [`つづけて${k.length}語覚える`, startOwn] : null; };
+  Z.more = ownMore;
 }
+const ownMore = () => { const k = ownList(); return k.length ? [`つづけて${k.length}語覚える`, startOwn] : null; };
 function startOwnRev() {
   const n = S.set.ownR === undefined ? 20 : S.set.ownR; startReview(null, n); if (!Z) return;
   Z.more = () => { const k = dueList().length; return k ? [`つづけて${n ? Math.min(n, k) : k}語復習する`, startOwnRev] : null; };
@@ -893,6 +896,7 @@ function renderHome() {
   <h1>${esc(APP)}</h1>
   <div class="seg" role="group" aria-label="計画">${[[0, '計画あり'], [1, '計画なし']].map(([k, t]) => `<button data-off="${k}" aria-pressed="${off === !!k}">${t}</button>`).join('')}</div>
   ${IMPORTED ? '' : `<div class="group"><div class="card pad"><p style="margin:0 0 4px;font-weight:800">今はサンプルの${WORDS.length}語です</p><p class="sub" style="margin:0 0 12px">「設定 → 単語リスト」で自分のリストを読み込むと、全部の機能がそのまま使えます。</p><div class="flex"><button class="btn pri" id="h-import">${ic('upload')}単語リストを読み込む</button><button class="btn" id="h-id">IDで取り出す</button></div></div></div>`}
+  ${contHTML()}
   ${off ? `<div class="hero own">
     <div class="date">今日 ${dlabel(today())}</div>
     <div class="count"><div><b>${sum('new')}</b><span>今日覚えた</span></div><div><b>${sum('rev')}</b><span>今日復習した</span></div><div><b>${WORDS.filter(known).length}</b><span>始めた単語</span></div></div>
@@ -921,6 +925,7 @@ function renderHome() {
   <div class="group"><h2>直近にやったこと</h2>
     <div class="card">${rc.length ? rc.map(i => `<div class="row"><span class="grow">${esc(logLine(i))}</span><span class="val small">${dlabel(i.d)}</span></div>`).join('') : '<div class="row sub">まだありません</div>'}</div>
   </div>`;
+  contWire(el);
   for (const b of el.querySelectorAll('[data-off]')) b.onclick = () => { S.plan.off = b.dataset.off === '1'; save(); render(); };
   if (off) ownWire(); else $('h-go').onclick = () => startToday();
   if ($('h-id')) $('h-id').onclick = () => { go('settings'); setTimeout(() => { const i = $('y-in') || $('y-now'); if (i) { i.scrollIntoView({ block: 'center' }); if (i.tagName === 'INPUT') i.focus(); } }, 50); };
@@ -1004,7 +1009,8 @@ function renderLearn() {
       <div class="flex" style="margin-top:14px"><button class="btn pri" id="k-go">${ic('check')}登録</button><button class="btn" id="k-del">登録を消す</button></div>
     </div><div class="foot">たくさん登録したときは、最初の復習を最大7日に分けて出します。</div></div>`;
   }
-  el.innerHTML = `<h1>学習</h1><div class="seg" role="group" aria-label="学習の種類">${seg('new', '覚える')}${seg('rev', '復習')}${seg('test', 'テスト')}${seg('lis', '聞く')}${seg('reg', '記録する')}</div>${body}`;
+  el.innerHTML = `<h1>学習</h1><div class="seg" role="group" aria-label="学習の種類">${seg('new', '覚える')}${seg('rev', '復習')}${seg('test', 'テスト')}${seg('lis', '聞く')}${seg('reg', '記録する')}</div>${{ new: contHTML(['new']), test: contHTML(['test']), lis: contHTML(['listen']) }[learnSeg] || ''}${body}`;
+  contWire(el);
   if (learnSeg === 'lis') lisWire();
   for (const b of el.querySelectorAll('[data-seg]')) b.onclick = () => { learnSeg = b.dataset.seg; renderLearn(); window.lucideFill && window.lucideFill(); };
   if (learnSeg === 'new') {
@@ -1172,6 +1178,7 @@ ${['a', 'b'].map(g => `      <div class="row"><div class="grow">${OFFN[g]}の音
       ${P.off ? '<li>好きなときに、ホームの「復習する」を押す</li>' : '<li>毎日ホームの「今日の分をはじめる」を押す（復習 → 新しい単語の順）</li>'}
       <li>紙で勉強した日は「学習 → 記録する」で範囲と結果を入れる</li>
       <li>手がふさがっているときは「学習 → 聞く」で、範囲と読み方を選んで流す</li>
+      <li>途中でやめても、ホームの「途中のもの → つづきから」で、同じ順番のまま再開できる</li>
       <li>間違えた単語は「苦手」にたまるので、「苦手だけテスト」で仕上げる</li>
     </ol><p class="sub small" style="margin:12px 0 0">キーボード：Enter で答え合わせ・次へ、← → で前後、Space で発音、Esc でやめる。スマホは「見る」の画面を左右にスワイプ。</p></div></div>
     <div class="group"><h2>アプリ</h2><div class="card"><div class="row"><div class="grow">${esc(verLabel(VER))}<div class="sub small" id="u-msg">新しい版が出ると、開いたときに自動で切りかわります</div></div><button class="btn sm" id="u-go">確かめる</button></div></div></div>`;
@@ -1277,6 +1284,64 @@ const sess = $('session');
 function openSession() { sess.classList.remove('hide'); document.body.style.overflow = 'hidden'; }
 function closeSession() { Z = null; stopAudio(); sess.classList.add('hide'); sess.innerHTML = ''; document.body.style.overflow = ''; render(); upGo(); }
 
+// 途中のもの：やめても、残りの単語・順番・ここまでの結果を覚えておいて、つづきから再開する
+// （復習は、やめても残りの単語だけが次に出るので入れない）
+const CONTMAX = 8, nums = l => l.map(e => e.n), sorted = l => l.every((n, i) => !i || l[i - 1] < n);
+function contSave(local) {
+  if (!Z || !['new', 'test', 'see', 'listen'].includes(Z.kind) || Z.phase === 'end') return;
+  const L = Z.kind === 'listen' ? LS : null, R0 = Z.R;
+  if (L ? !(L.i || L.round > 1) : !(Z.i || Z.ans || (R0 && R0.done))) return;   // まだ1語も進んでいない
+  if (!S.cont) S.cont = {};
+  const c = { k: Z.kind, at: Date.now() };
+  if (L) {
+    const q = nums(L.items); Object.assign(c, { lab: Z.lab, sub: `${L.pat[0]}・${S.lis.ord === 'r' ? 'バラバラ' : '番号順'}`, set: q, i: L.i, rd: L.round, ls: { ...S.lis }, ab: [...S.rng.lis], now: L.i + 1, all: q.length, w: lc(L.items[L.i].w) });
+  } else {
+    const set = nums(Z.set), ask = Z.phase === 'ask';
+    Object.assign(c, { set, ph: Z.phase, i: Z.i || 0, w: lc(Z.set[0].w) });
+    if (ask) Object.assign(c, { dir: Z.dir, q: nums(Z.queue), wr: nums(Z.wrong), tr: [...Z.tried], ans: Z.ans, tot: Z.total });
+    if (Z.kind === 'new') Object.assign(c, { lab: `覚える No.${R0.a}〜${R0.b}`, sub: `${R0.no}セット目・${S.set.lorder === 'r' ? 'バラバラ' : '番号順'}`, now: R0.done, all: R0.all, own: !!Z.more, R: { ...R0, seen: [...R0.seen] } });
+    else if (Z.kind === 'test') Object.assign(c, { lab: Z.label, sub: `${Z.dir === 'je' ? '意味 → 英語' : '英語 → 意味'}・${sorted(set) ? '番号順' : 'バラバラ'}`, res: Z.results.map(r => [r.e.n, r.v, r.ok ? 1 : 0]), now: Z.results.length, all: Z.total });
+    else Object.assign(c, { lab: '苦手の見直し', sub: '見るだけ', now: Z.i + 1, all: set.length });
+  }
+  if (!Z.cid) {
+    Z.cid = Date.now().toString(36);
+    if (Z.kind !== 'test') for (const [k, v] of Object.entries(S.cont)) if (v.k === c.k && v.lab === c.lab) delete S.cont[k];   // 同じ範囲のものは新しい方だけ残す
+  }
+  S.cont[Z.cid] = c;
+  const ks = Object.keys(S.cont).sort((a, b) => S.cont[b].at - S.cont[a].at); for (const k of ks.slice(CONTMAX)) delete S.cont[k];
+  save(local);
+}
+function contDel(id) { if (id && S.cont && S.cont[id]) { delete S.cont[id]; save(); } }
+// 単語リストを入れかえて、中身が変わったものは出さない
+const contOk = c => c && Array.isArray(c.set) && c.set.length && c.set.every(n => BYN[n]) && lc(BYN[c.k === 'listen' ? c.set[c.i] : c.set[0]].w) === c.w;
+const contList = k => Object.entries(S.cont || {}).filter(([, c]) => contOk(c) && (!k || k.includes(c.k))).sort((a, b) => b[1].at - a[1].at);
+const contAt = t => { const d = new Date(t), k = fmt(d); return k === today() ? `今日 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : k === addTo(today(), -1) ? '昨日' : dlabel(k); };
+let contAll = false;
+function contHTML(k) {
+  const l = contList(k); if (!l.length) return ''; const v = contAll ? l : l.slice(0, 3);
+  return `<div class="group"><h2>途中のもの</h2><div class="card cont">${v.map(([id, c]) => `<div class="row"><div class="grow"><b>${esc(c.lab)}</b><div class="sub small">${contAt(c.at)}・${c.now}/${c.all}語まで</div><div class="sub small">${esc(c.sub)}</div></div><button class="btn sm pri" data-cont="${id}">つづきから</button><button class="icon-btn plain" data-cdel="${id}" aria-label="${esc(c.lab)}を一覧から消す">${ic('trash-2')}</button></div>`).join('')}${l.length > v.length ? `<div class="row"><button class="btn sm" id="c-all">ほかの${l.length - v.length}件も見る</button></div>` : ''}</div></div>`;
+}
+function contWire(el) {
+  for (const b of el.querySelectorAll('[data-cont]')) b.onclick = () => contGo(b.dataset.cont);
+  for (const b of el.querySelectorAll('[data-cdel]')) b.onclick = () => { if (b.dataset.sure) { contDel(b.dataset.cdel); return render(); } b.dataset.sure = '1'; b.classList.add('warn'); b.textContent = '消す'; };
+  if ($('c-all')) $('c-all').onclick = () => { contAll = true; render(); };
+}
+function contGo(id) {
+  const c = S.cont && S.cont[id]; if (!contOk(c)) return toast('単語リストが変わったので、つづきから始められません');
+  const E = l => (l || []).map(n => BYN[n]).filter(Boolean), set = E(c.set);
+  if (c.k === 'listen') { S.lis = { ...S.lis, ...c.ls }; S.rng.lis = [...c.ab]; save(); return lisStart(set, { id, i: c.i, round: c.rd, lab: c.lab }); }
+  const ask = { queue: E(c.q), wrong: E(c.wr), tried: new Set(c.tr || []), ans: c.ans || 0, total: c.tot || set.length, done: false };
+  if (c.k === 'see') Z = { kind: 'see', phase: 'see', set, i: Math.min(c.i, set.length - 1), results: [], cid: id };
+  else if (c.k === 'test') Z = { kind: 'test', label: c.lab, dir: c.dir, phase: 'ask', set, ...ask, results: (c.res || []).map(r => ({ e: BYN[r[0]], v: r[1], ok: !!r[2] })), cid: id };
+  else {
+    Z = { kind: 'new', R: { ...c.R, seen: new Set(c.R.seen) }, results: [], dir: 'ej', phase: c.ph, set, i: Math.min(c.i, set.length - 1), ...ask, cid: id }; if (c.own) Z.more = ownMore;
+    if (!c.R.inc && set.some(known)) { openSession(); if (!nextSet()) { contDel(id); closeSession(); toast('この範囲は、もう全部覚え始めています'); } return; }   // ほかで先に覚えたセットは飛ばす
+  }
+  preload((Z.phase === 'ask' ? Z.queue : set.slice(Z.i)).slice(0, 20)); openSession();
+  if (Z.phase === 'ask' && !Z.queue.length) return finishAsk();
+  draw();
+}
+
 // 新しく覚える：範囲を1セットずつ「見る → 答える」、最後まで自動で続ける
 function startNew(a, b, inc) {
   const R = { a, b, size: S.set.size || 10, inc, done: 0, no: 0, seen: new Set() };
@@ -1292,7 +1357,7 @@ function nextSet() {
   if (S.set.lorder === 'r') shuffle(set);
   R.no++; Object.assign(Z, { dir: 'ej', phase: 'see', set, i: 0, queue: shuffle(set.slice()), total: set.length, wrong: [], done: false, tried: new Set(), ans: 0 });
   preload(set); preload(WORDS.filter(e => e.n > set[set.length - 1].n && e.n <= R.b).slice(0, R.size));
-  draw(); return true;
+  draw(); contSave(); return true;
 }
 // 見るだけ（苦手の見直し）
 function startSee(items) { if (!items.length) return; Z = { kind: 'see', phase: 'see', set: items, i: 0, results: [] }; preload(items.slice(0, 20)); openSession(); draw(); }
@@ -1387,13 +1452,13 @@ function showInfo(e) {
   paintEtym(e);
   window.lucideFill && window.lucideFill();
 }
-function prev() { if (Z && Z.phase === 'see' && Z.i > 0) { Z.i--; draw(); } }
+function prev() { if (Z && Z.phase === 'see' && Z.i > 0) { Z.i--; draw(); contSave(); } }
 function next() {
   if (!Z) return;
   if (Z.phase === 'see') {
-    if (Z.i < Z.set.length - 1) { Z.i++; return draw(); }
-    if (Z.kind === 'new') { Z.phase = 'ask'; Z.queue = shuffle(Z.set.slice()); return draw(); }
-    return closeSession();
+    if (Z.i < Z.set.length - 1) { Z.i++; draw(); return contSave(); }
+    if (Z.kind === 'new') { Z.phase = 'ask'; Z.queue = shuffle(Z.set.slice()); draw(); return contSave(); }
+    contDel(Z.cid); return closeSession();
   }
   if (!Z.done) return check();
   if (Z.queue.length) return draw();
@@ -1432,12 +1497,13 @@ function check() {
   window.lucideFill && window.lucideFill();
   showInfo(e);
   $('z-next').focus({ preventScroll: true });
+  contSave();
 }
 function fix() {   // 漢字の変換ミスなど、自分で正解と判断したとき
   const e = Z.last, u = Z.undo || {};
   if (Z.kind !== 'new' && S.set.retry) { const i = Z.queue.lastIndexOf(e); if (i >= 0) Z.queue.splice(i, 1); }
   if (u.again && Z.kind === 'new') { const i = Z.queue.lastIndexOf(e); if (i >= 0) Z.queue.splice(i, 1); }
-  if (u.again) { $('z-res').textContent = '正解（自分で判定）'; $('z-res').className = 'res ok'; $('z-ans').textContent = '正解：' + (Z.dir === 'je' ? e.w : e.m); $('z-fix').classList.add('hide'); $('z-next').focus(); return; }
+  if (u.again) { $('z-res').textContent = '正解（自分で判定）'; $('z-res').className = 'res ok'; $('z-ans').textContent = '正解：' + (Z.dir === 'je' ? e.w : e.m); $('z-fix').classList.add('hide'); $('z-next').focus(); return contSave(); }
   missAdd(e, -1);
   if (Z.kind === 'rev') {
     const p = u.prev || { box: 0, start: today() }, st = p.start || today(), b = (p.box || 0) + 1;
@@ -1450,7 +1516,7 @@ function fix() {   // 漢字の変換ミスなど、自分で正解と判断し�
   } else Z.wrong = Z.wrong.filter(x => x !== e);
   const r = Z.results[Z.results.length - 1]; if (r) r.ok = true;
   $('z-res').textContent = '正解（自分で判定）'; $('z-res').className = 'res ok';
-  $('z-fix').classList.add('hide'); $('z-add').classList.add('hide'); $('z-next').focus();
+  $('z-fix').classList.add('hide'); $('z-add').classList.add('hide'); $('z-next').focus(); contSave();
 }
 function finishAsk() {
   if (Z.kind === 'new') {
@@ -1459,7 +1525,7 @@ function finishAsk() {
     if (nextSet()) return;
   } else if (Z.kind === 'rev') logAdd({ t: 'rev', c: Z.total, ok: Z.total - Z.wrong.length });
   else if (Z.kind === 'test') { const ns = Z.set.map(e => e.n); logAdd({ t: 'test', a: Math.min(...ns), b: Math.max(...ns), c: Z.total, ok: Z.total - Z.wrong.length }); }
-  Z.phase = 'end'; draw();
+  contDel(Z.cid); Z.phase = 'end'; draw();
 }
 function drawEnd() {
   const k = Z.kind, wrong = k === 'new' ? [] : Z.wrong;
@@ -1486,8 +1552,8 @@ function drawEnd() {
   (more ? $('e-more') : $('e-home')).focus();
 }
 function quit() {
-  if (Z && Z.kind === 'new' && Z.R.done) toast(`終わったセット（${Z.R.done}語）は保存しました`);
-  closeSession();
+  const c = Z && Z.cid && S.cont && S.cont[Z.cid]; closeSession();
+  if (c) toast('保存しました。「途中のもの」からつづきができます');
 }
 function swipe(el) {
   let x0 = null, y0 = 0;
@@ -1586,10 +1652,10 @@ async function lisEn(text, tok) {
   }
   return lisTTS(text, 'en');
 }
-function lisStart(items) {
-  ++sayId; stopAudio(); LS = { base: items, items: S.lis.ord === 'r' ? shuffle(items.slice()) : items.slice(), i: 0, r: 0, tok: 0, on: false, pat: LP[S.lis.pat], round: 1 };
+function lisStart(items, c) {   // c：つづきから（items は前の順番のまま）
+  ++sayId; stopAudio(); LS = { base: items, items: !c && S.lis.ord === 'r' ? shuffle(items.slice()) : items.slice(), i: c ? Math.min(c.i, items.length - 1) : 0, r: 0, tok: 0, on: false, pat: LP[S.lis.pat], round: c ? c.round || 1 : 1 };
   try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}   // iPhone は、押した瞬間に一度使うと、あとから自動で話せる
-  Z = { kind: 'listen', phase: 'listen' }; openSession(); lisDraw(); lisPlay();
+  Z = { kind: 'listen', phase: 'listen', cid: c && c.id, lab: c ? c.lab : `聞く No.${S.rng.lis[0]}〜${S.rng.lis[1]}${{ weak: '（苦手だけ）', yet: '（まだの単語）' }[S.lis.tg] || ''}` }; openSession(); lisDraw(); lisPlay();
   try { const m = navigator.mediaSession; if (m) for (const [k, f] of [['play', lisPlay], ['pause', lisPause], ['nexttrack', () => lisMove(1)], ['previoustrack', () => lisMove(-1)]]) m.setActionHandler(k, f); } catch (e) {}
 }
 async function lisWake(on) { try { if (on && navigator.wakeLock && !lisLock) { lisLock = await navigator.wakeLock.request('screen'); lisLock.addEventListener('release', () => { lisLock = null; }); if (!LS || !LS.on) lisWake(false); } else if (!on && lisLock) { const l = lisLock; lisLock = null; await l.release(); } } catch (e) {} }
@@ -1605,7 +1671,7 @@ function lisDraw() {
   $('z-x').onclick = lisClose; $('i-prev').onclick = () => lisMove(-1); $('i-next').onclick = () => lisMove(1); $('i-pp').onclick = () => (LS.on ? lisPause() : lisPlay());
   $('i-wk').onclick = () => { const w = isWeak(e.w); w ? delWeak(e.w) : addWeak(e.w); toast(w ? '苦手から外しました' : '苦手に入れました'); $('i-wk').innerHTML = ic(w ? 'bookmark-plus' : 'bookmark-check'); $('i-wk').setAttribute('aria-pressed', !w); };
   let x0 = null, y0 = 0; const c = $('i-card'); c.addEventListener('touchstart', v => { x0 = v.touches[0].clientX; y0 = v.touches[0].clientY; }, { passive: true }); c.addEventListener('touchend', v => { if (x0 == null) return; const dx = v.changedTouches[0].clientX - x0, dy = v.changedTouches[0].clientY - y0; x0 = null; if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) lisMove(dx < 0 ? 1 : -1); }, { passive: true });
-  lisBtn(); try { if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: e.w, artist: bkMean(e.m), album: APP, artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch (err) {}
+  contSave(LS.i % 10 !== 0); lisBtn(); try { if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: e.w, artist: bkMean(e.m), album: APP, artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch (err) {}
 }
 function lisBtn() { const b = $('i-pp'); if (!b || !LS) return; b.innerHTML = ic(LS.on ? 'pause' : 'play'); b.setAttribute('aria-label', LS.on ? '止める' : '再生'); try { if (navigator.mediaSession) navigator.mediaSession.playbackState = LS.on ? 'playing' : 'paused'; } catch (e) {} }
 const lisMark = p => { for (const el of sess.querySelectorAll('[data-p]')) { const on = el.dataset.p === p; el.classList.toggle('on', on); if (on) el.classList.remove('wait'); } };
@@ -1634,11 +1700,11 @@ async function lisPlay() {
 function lisPause() { if (!LS || !LS.on) return; LS.on = false; LS.tok++; if (player) player.onpause = null; stopAudio(); lisMark(''); lisBtn(); lisWake(false); }
 function lisMove(d) { if (!LS) return; const on = LS.on, n = LS.items.length; lisPause(); LS.r = 0; LS.i = S.lis.loop ? (LS.i + d + n) % n : Math.max(0, Math.min(n - 1, LS.i + d)); lisDraw(); if (on) setTimeout(() => { if (LS && !LS.on) lisPlay(); }, 120); }
 function lisEnd() {
-  LS.on = false; LS.tok++; lisWake(false); lisBtn(); const it = LS.base;
+  LS.on = false; LS.tok++; lisWake(false); lisBtn(); const it = LS.base; contDel(Z && Z.cid); if (Z) { Z.cid = null; Z.phase = 'end'; }
   sess.innerHTML = `<div class="done-card"><div class="big">${it.length}語</div><p class="sub" style="margin:8px 0 20px">最後まで聞きました</p><div class="flex" style="justify-content:center"><button class="btn pri" id="e-home">ホームに戻る</button><button class="btn" id="i-again">${ic('play')}もう1周聞く</button></div></div>`;
   $('e-home').onclick = () => { lisClose(); go('home'); }; $('i-again').onclick = () => lisStart(it);
 }
-function lisClose() { if (LS) { LS.tok++; LS.on = false; } LS = null; if (player) player.onended = player.onpause = player.onerror = null; lisWake(false); try { const m = navigator.mediaSession; if (m) { m.metadata = null; m.playbackState = 'none'; for (const k of ['play', 'pause', 'nexttrack', 'previoustrack']) m.setActionHandler(k, null); } } catch (e) {} closeSession(); }
+function lisClose() { contSave(); const kept = Z && Z.cid && S.cont && S.cont[Z.cid]; if (LS) { LS.tok++; LS.on = false; } LS = null; if (player) player.onended = player.onpause = player.onerror = null; lisWake(false); try { const m = navigator.mediaSession; if (m) { m.metadata = null; m.playbackState = 'none'; for (const k of ['play', 'pause', 'nexttrack', 'previoustrack']) m.setActionHandler(k, null); } } catch (e) {} closeSession(); if (kept) toast('保存しました。「途中のもの」からつづきができます'); }
 addEventListener('keydown', ev => {
   if (!LS || !Z || Z.kind !== 'listen' || (ev.target.tagName === 'BUTTON' && ev.key === ' ')) return;
   const f = { ' ': () => (LS.on ? lisPause() : lisPlay()), ArrowRight: () => lisMove(1), ArrowLeft: () => lisMove(-1), Escape: lisClose }[ev.key]; if (f && $('i-pp')) { ev.preventDefault(); f(); }
