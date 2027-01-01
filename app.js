@@ -598,8 +598,19 @@ function originOf(word, depth = 0) {
   for (const [x, m] of DPRE) if (w.startsWith(x) && w.length - x.length >= 5) { const r = originOf(w.slice(x.length), depth + 1); if (r) return { ...r, add: [{ a: x + '-', m }, ...r.add] }; }
   return null;
 }
+// 部品が接頭辞か接尾辞かを見分ける（頭に続く接頭辞 → 真ん中の語根 → 「〜」で始まる意味の接尾辞）
+const PRES = new Set('a ab abs ac ad af ag al an ana ante anti ap apo ar as at auto be bene bi circum co col com con contra cor counter de di dia dif dis e ec ef em en enter ex exo extra extro fore il im in infra inter intel intra intro ir mal meta micro mis mono multi non ob oc of op out over para per post pre pro re se semi sub suc suf sup super sur sus sym syn tele trans tri ultra un under uni with amb ambi contro epi for hypo i indi met o par peri proto pur su sug tra'.split(' '));
+const NOPRE = /^(ac=とがった|ag=行う|sur=手|tri=試す|post=置かれた|e=（|re=もの|se=6|inter=内側|peri=試す)/;
+function affix(parts) {
+  let head = true;
+  return parts.map((p, i) => {
+    if (p.a.startsWith('-') || p.a.endsWith('-')) return { ...p, k: p.a.endsWith('-') ? '接頭辞' : '接尾辞' };
+    if (head && i < parts.length - 1 && PRES.has(p.a) && !NOPRE.test(`${p.a}=${p.m}`)) return { ...p, k: '接頭辞' };
+    head = false; return i && (/^(〜|より〜|くり返し〜)/.test(p.m) || (/^(こと|もの|状態|場所|集まり|小さい|わざ|学問|病気|はたらき)/.test(p.m) && p.a.length < 6)) ? { ...p, k: '接尾辞' } : p;
+  });
+}
 function etymHTML(e, et, state) {   // state: 'wait' 調べ中 / 'off' 取れなかった / 'ok'
-  const chips = l => `<div class="parts">${l.map(p => `<span class="part"><b>${esc(p.a)}</b>${p.m ? `<small>${esc(p.m)}</small>` : ''}</span>`).join('<span class="plus">＋</span>')}</div>`;
+  const chips = l => `<div class="parts">${affix(l).map(p => `<span class="part">${p.k ? `<i class="afx">${p.k}</i>` : ''}<b>${esc(p.a)}</b>${p.m ? `<small>${esc(p.m)}</small>` : ''}</span>`).join('<span class="plus">＋</span>')}</div>`;
   const flow = l => `<ol class="flow">${l.map((t, i) => `<li${i === l.length - 1 ? ' class="now"' : ''}>${i ? '<span class="ar" aria-hidden="true">→</span>' : ''}<span>${esc(t)}</span></li>`).join('')}</ol>`;
   const H = '<h3>語源と成り立ち</h3>', o = originOf(e.w);
   if (o && !o.add.length) return H + chips(o.parts) + flow(o.steps);
@@ -698,15 +709,21 @@ const bkHl = (w, t) => {
   return esc(t).replace(new RegExp('\\b(' + st + '\\w*)', 'gi'), '<mark>$1</mark>');
 };
 // 使い方を書いていない単語：読み込んだ意味の形から、品詞と使い方の目安を出す
+const POSX = {};   // 意味の形だけではまちがえる単語
+for (const [k, v] of [['形容詞。名詞の前か、be動詞の後ろに置く。', 'familiar widespread meaningful immune grateful inclined hostile disabled apt conspicuous vacant punctual ubiquitous intelligible humid dizzy eager alert ashamed'], ['名詞として使う。', 'depression drought trick luxury'], ['副詞。動詞・形容詞・文全体を説明する。', 'nevertheless nonetheless somewhat forth'], ['前置詞。後ろに名詞を置く。', 'versus via']]) for (const w of v.split(' ')) POSX[w] = k;
 function autoUse(e) {
+  if (POSX[lc(e.w)]) return POSX[lc(e.w)];
   const m = e.m.normalize('NFKC').split(/[;；,，]/)[0].trim().replace(/^[~〜～]\s*/, '');
   if (/^を/.test(m)) return `他動詞。すぐ後ろに「〜を」にあたる名詞を置く（${e.w} ＋ 名詞）。`;
   if (/^[にと].+[うくぐすつぬぶむる]$/.test(m)) return `日本語で「〜${m[0]}」となる動詞。前置詞が要るかどうかを、例文で確かめて覚える。`;
   if (/^\([~〜～]?[^)]{0,3}[をにとでへ]\)/.test(m)) return `かっこの中（${m.match(/^\(([^)]*)\)/)[1]}）にあたる語は、前置詞を付けて続けることが多い。`;
   if (/(的な|な|しい|ない)$/.test(m)) return `形容詞。名詞の前か、be動詞の後ろに置く。`;
   if (/.に$/.test(m)) return `副詞。動詞・形容詞・文全体を説明する。`;
-  const d = (ONLINE[lc(e.w)] || {}).dict;
-  return d && d.pos && d.pos.length ? `${d.pos.map(p => POS[p.p] || p.p).join('・')}として使う。` : '';
+  // ここから下は、ネットの辞書がなくても出せる目安
+  const t = m.replace(/[(\[〔].*?[)\]〕]/g, '').trim();
+  const all = e.m.normalize('NFKC').replace(/[(\[〔].*?[)\]〕]/g, '').split(/[;；,，、]/).map(x => x.trim());
+  if (/(の|な|い|た)$/.test(t) || (all.some(x => /[^も]の$|[的なた]$/.test(x)) && !all.some(x => /^[をに]/.test(x)) && /(ble|ant|ent|ing|ous|ive|al|ic|ful|re|ile)$/.test(lc(e.w)))) return '形容詞。名詞の前か、be動詞の後ろに置く。';
+  return /[うくぐすつぬぶむる]$/.test(t) && t.length > 1 ? '動詞として使う。' : '名詞として使う。';
 }
 function bookPage(e) {
   const k = lc(e.w), x = EX[k], nt = NOTES[k] || {}, on = ONLINE[k], et = ONLINE['@' + k];
@@ -729,8 +746,8 @@ function bookPage(e) {
 const bkEn = t => esc(t).replace(/[A-Za-z][A-Za-z'’ \-\/()&#;0-9]*[A-Za-z)]|[A-Za-z]/g, m => `<b>${m}</b>`);
 // 語源を短くまとめた形（部品 → 組み合わさった意味 → 今の意味 を1つの流れで）
 function bookEtym(e, et, state) {
-  const chip = p => `<span class="pt"><b>${esc(p.a)}</b>${p.m ? esc(p.m.replace(/（[^）]*詞）/g, '')) : ''}</span>`;
-  const box = (parts, steps, note = '') => `<section class="ety"><h3>語源と成り立ち${note}</h3>${parts ? `<p class="pts">${parts.map((p, i) => i ? `<span class="pw"><i>＋</i>${chip(p)}</span>` : chip(p)).join('')}</p>` : ''}${steps.join('→').split('／').map(l => l.split('→').filter(Boolean)).map(l => `<p class="stp">${l.map((t, i) => i === l.length - 1 ? `<b>${esc(t)}</b>` : esc(t)).join('<i>→</i>')}</p>`).join('')}</section>`;
+  const chip = p => `<span class="pt">${p.k ? `<i class="afx">${p.k}</i>` : ''}<b>${esc(p.a)}</b>${p.m ? esc(p.m.replace(/（[^）]*詞）/g, '')) : ''}</span>`;
+  const box = (parts, steps, note = '') => `<section class="ety"><h3>語源と成り立ち${note}</h3>${parts ? `<p class="pts">${affix(parts).map((p, i) => i ? `<span class="pw"><i>＋</i>${chip(p)}</span>` : chip(p)).join('')}</p>` : ''}${steps.join('→').split('／').map(l => l.split('→').filter(Boolean)).map(l => `<p class="stp">${l.map((t, i) => i === l.length - 1 ? `<b>${esc(t)}</b>` : esc(t)).join('<i>→</i>')}</p>`).join('')}</section>`;
   const o = originOf(e.w), short = bkMean(e.m).split(/[；;]/).slice(0, 2).join('・');
   if (o) return box([...o.add.filter(x => x.a.endsWith('-')), ...o.parts, ...o.add.filter(x => !x.a.endsWith('-'))], o.add.length ? [...o.steps.slice(0, -1), `${o.steps[o.steps.length - 1]}（${o.base}）`, short] : o.steps);
   const wk = et && et.parts && et.parts.length ? et.parts.map(p => ({ a: p.a, m: partMeaning(p.a) || p.g })) : null;
@@ -744,7 +761,11 @@ function bookEtym(e, et, state) {
 const BKFIT = [1, .96, .92, .88, .84, .8];
 function bookFit(pg) {
   const b = pg.querySelector('.bk-body'); if (!b || !pg.clientHeight) return;
-  for (const k of pg.clientHeight >= 600 ? [1.1, 1.05, ...BKFIT] : BKFIT) { b.style.zoom = k; if (pg.scrollHeight <= pg.clientHeight + 1) break; }
+  const fits = () => pg.scrollHeight <= pg.clientHeight + 1;
+  for (const tight of [false, true]) {   // tight：画面が小さくて入りきらないときだけ、接頭辞・接尾辞の見出しを省いて詰める
+    pg.classList.toggle('tight', tight);
+    for (const k of pg.clientHeight >= 600 ? [1.1, 1.05, ...BKFIT] : BKFIT) { b.style.zoom = k; if (fits()) return; }
+  }
 }
 function bookFind(q) {
   q = q.normalize('NFKC').trim().toLowerCase(); if (!q) return WORDS;
@@ -762,8 +783,8 @@ function bookFind(q) {
 function renderBook() {
   const el = $('s-book');
   el.innerHTML = `<h1 class="vh">単語帳</h1>
-    <div class="bk-top"><div class="bk-search">${ic('search')}<input id="bk-q" type="text" inputmode="search" enterkeyhint="search" placeholder="単語・意味・番号" aria-label="単語を検索" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(bkQ)}"><button class="icon-btn plain hide" id="bk-x" aria-label="検索を消す">${ic('x')}</button></div>
-      <button class="btn sm" id="bk-mode"></button></div>
+    <div class="bk-top"><div class="bk-search">${ic('search')}<input id="bk-q" type="text" inputmode="search" enterkeyhint="search" placeholder="検索" aria-label="単語・意味・番号で検索" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(bkQ)}"><button class="icon-btn plain hide" id="bk-x" aria-label="検索を消す">${ic('x')}</button></div>
+      <button class="btn sm" id="bk-solo"></button><button class="btn sm" id="bk-mode"></button></div>
     ${IMPORTED ? '' : '<p class="sub small bk-note">今はサンプルの単語です。<a href="#settings">設定で単語リストを読み込む</a></p>'}
     <div class="bk-list hide" id="bk-list"></div>
     <div class="bk-pages" id="bk-pages" tabindex="0" aria-label="単語のページ。左右にめくれます">${WORDS.map((e, i) => `<article class="info bk-page" data-i="${i}" aria-label="No.${e.n} ${esc(e.w)}"></article>`).join('')}</div>
@@ -790,13 +811,13 @@ function renderBook() {
   };
   const online = i => {   // 書いてある例文や語源がない単語だけ、ネットで調べる
     const e = WORDS[i], k = lc(e.w), again = () => { if (tab === 'book' && P[i] && P[i].firstChild) { const t = P[i].scrollTop; fill(P[i], true); P[i].scrollTop = t; } };
-    if (!EX[k] && !(NOTES[k] && NOTES[k].en) && !ONLINE[k]) onlineInfo(e.w).then(again).catch(() => {});
+    if (!ONLINE[k] && !exOf(k)) sxReady.then(() => (exOf(k) ? 0 : onlineInfo(e.w))).then(again).catch(() => {});
     if (!originOf(e.w) && !ONLINE['@' + k]) etymInfo(e.w).then(again).catch(() => {});
   };
   const jump = i => { pages.scrollLeft = i * step(); show(i); };
   const view = () => {
     const l = bkList || !!bkQ.trim();
-    list.classList.toggle('hide', !l); pages.classList.toggle('hide', l); $('bk-nav').classList.toggle('hide', l);
+    list.classList.toggle('hide', !l); pages.classList.toggle('hide', l); $('bk-nav').classList.toggle('hide', l); $('bk-solo').classList.toggle('hide', l);
     $('bk-x').classList.toggle('hide', !bkQ);
     $('bk-mode').innerHTML = bkList ? ic('book-open') + 'めくる' : ic('list') + '一覧';
     if (!l) { const n = bkI; bkI = -1; jump(n); for (const pg of pages.querySelectorAll('.bk-page:not(:empty)')) bookFit(pg); return; }
@@ -810,6 +831,8 @@ function renderBook() {
   $('bk-q').onkeydown = ev => { if (ev.key === 'Enter' && !ev.isComposing && bkQ.trim()) { const h = bookFind(bkQ); if (h.length) open(h[0].n); } else if (ev.key === 'Escape') { bkQ = ''; $('bk-q').value = ''; view(); } };
   $('bk-x').onclick = () => { bkQ = ''; $('bk-q').value = ''; view(); $('bk-q').focus(); };
   $('bk-mode').onclick = () => { if (bkQ) { bkQ = ''; $('bk-q').value = ''; } bkList = !bkList; view(); };
+  const solo = () => { pages.classList.toggle('solo', !!S.set.solo); $('bk-solo').textContent = S.set.solo ? '隣を出す' : '隣を隠す'; };
+  solo(); $('bk-solo').onclick = () => { const i = bkI; S.set.solo = !S.set.solo; save(); solo(); pages.scrollLeft = i * step(); for (const pg of pages.querySelectorAll('.bk-page:not(:empty)')) bookFit(pg); };
   $('bk-prev').onclick = () => jump(Math.max(0, bkI - 1)); $('bk-next').onclick = () => jump(Math.min(P.length - 1, bkI + 1));
   pages.addEventListener('scroll', () => { cancelAnimationFrame(bkS); bkS = requestAnimationFrame(() => { if (!pages.classList.contains('hide')) show(Math.round(pages.scrollLeft / step())); }); }, { passive: true });
   if (!WORDS.length) return;
@@ -1303,8 +1326,8 @@ function showInfo(e) {
   if (!v) {
     const paint = o => {
       if (!$('z-info') || box !== $('z-info') || box.dataset.w !== e.w) return;
-      const ex = SX[lc(e.w)] ? [SX[lc(e.w)]] : o && o.ex, d = o && o.dict;
-      box.innerHTML = `<div id="z-et" data-w="${esc(e.w)}"></div><h3>例文</h3>${!o ? '<p class="sub" style="margin:0">例文を探しています…</p>' : ex && ex.length ? ex.map(x => `<div class="en">${hl(x.en)}<button class="icon-btn plain" data-say="${esc(x.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(x.ja)}</p>`).join('') : `<p class="sub" style="margin:0">${ex ? 'この単語の例文は見つかりませんでした。' : '例文を取得できませんでした（ネットにつながっていないかもしれません）。'}</p>`}
+      const own = exOf(e.w), ex = own ? [own] : o && o.ex, d = o && o.dict;
+      box.innerHTML = `<div id="z-et" data-w="${esc(e.w)}"></div><h3>例文</h3>${!o && !ex ? '<p class="sub" style="margin:0">例文を探しています…</p>' : ex && ex.length ? ex.map(x => `<div class="en">${hl(x.en)}<button class="icon-btn plain" data-say="${esc(x.en)}" aria-label="例文を聞く">${ic('volume-2')}</button></div><p class="ja">${esc(x.ja)}</p>`).join('') : `<p class="sub" style="margin:0">${ex ? 'この単語の例文は見つかりませんでした。' : '例文を取得できませんでした（ネットにつながっていないかもしれません）。'}</p>`}
         ${d && d.pos.length ? `<h3>英語の意味</h3>${d.pos.map(p => `<p class="syn"><b>${esc(POS[p.p] || p.p)}</b>：${esc(p.d)}</p>`).join('')}` : ''}
         ${d && d.syn.length ? `<h3>似た単語（英語）</h3><p class="syn">${d.syn.map(x => `<button class="btn sm" data-say="${esc(x)}" style="margin:0 6px 6px 0">${esc(x)}</button>`).join('')}</p>` : ''}
         <p class="sub small" style="margin-top:12px">例文：<a href="https://tatoeba.org" target="_blank" rel="noopener">Tatoeba</a>（CC BY 2.0 FR）　英語の意味：<a href="https://dictionaryapi.dev" target="_blank" rel="noopener">Free Dictionary API</a>（Wiktionary, CC BY-SA）</p>`;

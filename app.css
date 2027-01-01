@@ -292,3 +292,13 @@ textarea{width:100%;font-size:14px;font-family:ui-monospace,Menlo,monospace}
 .lis-c .big{width:80px;height:80px;border-radius:40px;background:var(--blue-bg);color:#fff}
 .lis-c .big svg{width:34px;height:34px}
 @media(max-width:600px){.lis .lw{font-size:36px}}
+
+/* 接頭辞・接尾辞の見出し：本文より薄くする */
+.afx{font-style:normal;font-size:12px;font-weight:700;color:var(--sub)}
+.bk-page .pt .afx{margin-right:8px}
+.bk-page.tight .afx{display:none}
+.bk-page.tight .stp{line-height:1.35}
+.bk-page.tight .bk-body{gap:8px}
+/* 隣を隠すモード：となりのページが画面の外に出るまで、間をあける */
+.bk-pages.solo{--pw:min(100vw - 32px,640px);gap:calc((100vw - var(--pw))/2 + 16px)}
+#bk-solo{white-space:nowrap}
