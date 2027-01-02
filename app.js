@@ -218,6 +218,7 @@ const learned = e => { const p = S.prog[e.n]; return (p && p.done) || (!p && S.k
 function setProg(n, v) { S.prog[n] = { ...v }; save(); }
 function delProg(n) { delete S.prog[n]; save(); }
 function addWeak(w) { w = lc(w); if (!w || S.weak.includes(w)) return false; S.weak.push(w); save(); return true; }
+const weakTgl = w => { const on = isWeak(w); on ? delWeak(w) : addWeak(w); toast(on ? '苦手から外しました' : '苦手に入れました'); return !on; };   // 入れる ⇔ 取り消す
 function delWeak(w) { w = lc(w); const i = S.weak.indexOf(w); if (i < 0) return; S.weak.splice(i, 1); save(); }
 const dueList = () => { const t = today(); return Object.entries(S.prog).filter(([n, p]) => !p.done && p.due && p.due <= t && BYN[n]).map(([n]) => +n); };
 // 4色の覚え具合：0 まだ（赤）・1 うっすら（黄）・2 ほぼ（緑）・3 覚えた（青）
@@ -1472,7 +1473,7 @@ function draw() {
   } else {
     $('z-form').onsubmit = ev => { ev.preventDefault(); check(); };
     $('z-check').onclick = check; $('z-fix').onclick = fix; $('z-unfix').onclick = unfix;
-    $('z-add').onclick = () => { addWeak(Z.past[Z.at].e.w); $('z-add').disabled = true; $('z-add').innerHTML = ic('bookmark-check') + '苦手に入れました'; window.lucideFill && window.lucideFill(); $('z-next').focus(); };
+    $('z-add').onclick = () => { const p = Z.past[Z.at]; weakTgl(p.e.w); paintDone(p); $('z-next').focus({ preventScroll: true }); };
     if (c) { paintDone(c); swipe($('z-card')); showInfo(e); return $('z-next').focus({ preventScroll: true }); }
     $('z-info').classList.add('hide');
     const inp = $('z-in'); if (Z.draft && Z.draft.n === e.n) inp.value = Z.draft.v;   // 「前へ」を押す前に打ちかけていた答え
@@ -1559,15 +1560,15 @@ function check() {
 }
 // 答え終わった問題の見た目。答えた直後も、「前へ」で戻ってきたときも、ここで同じ形にする
 function paintDone(c) {
-  const e = c.e, good = c.ok || c.self, mine = c.set === Z.set, left = Z.phase === 'ask' && mine && Z.queue.includes(e), set = (id, on) => $(id).classList.toggle('hide', !on);
-  const note = good ? '' : Z.kind === 'rev' && !c.again ? (left ? '（苦手に入れました。最後にもう一度と、明日また出ます）' : '（苦手に入れました。明日また出ます）') : left && (c.again || Z.kind !== 'new') ? '（最後にもう一度出ます）' : '';
+  const e = c.e, good = c.ok || c.self, mine = c.set === Z.set, inb = isWeak(e.w), left = Z.phase === 'ask' && mine && Z.queue.includes(e), set = (id, on) => $(id).classList.toggle('hide', !on);
+  const note = good ? '' : Z.kind === 'rev' && !c.again ? `（${inb ? '苦手に入れました。' : ''}${left ? '最後にもう一度と、' : ''}明日また出ます）` : left && (c.again || Z.kind !== 'new') ? '（最後にもう一度出ます）' : '';
   $('z-in').value = c.v; $('z-in').disabled = true; if (!c.v) $('z-in').placeholder = '（空欄）';
   $('z-res').textContent = c.self ? '正解（自分で判定）' : c.ok ? '正解' : '不正解'; $('z-res').className = 'res ' + (good ? 'ok' : 'ng');
   $('z-ans').textContent = '正解：' + (c.dir === 'je' ? e.w + '（' + e.m + '）' : e.m) + note;
   $('z-say').classList.remove('hide'); set('z-check', false); set('z-next', true); $('z-prev').disabled = !canPrev();
   set('z-fix', !good && mine); set('z-unfix', !!c.self && mine);
-  const add = !good && Z.kind !== 'rev' && !c.again, inb = isWeak(e.w); set('z-add', add); set('z-judge', mine ? !c.ok : add);
-  if (add) { $('z-add').disabled = inb; $('z-add').innerHTML = inb ? ic('bookmark-check') + '苦手に入っています' : ic('bookmark-plus') + '苦手に入れる'; }
+  const add = !c.ok && !c.again && (!c.self || inb); set('z-add', add); set('z-judge', mine ? !c.ok : add);
+  $('z-add').classList.toggle('bad', !inb); $('z-add').innerHTML = inb ? ic('bookmark-check') + '苦手から外す' : ic('bookmark-plus') + '苦手に入れる';
   window.lucideFill && window.lucideFill();
 }
 function fix() {   // 漢字の変換ミスなど、自分で正解と判断したとき（前の問題に戻って押してもよい）
@@ -1620,28 +1621,30 @@ function testLog() {
 function drawEnd() {
   const k = Z.kind, wrong = k === 'new' ? [] : Z.wrong;
   const big = k === 'new' ? `${Z.R.done}語` : `${Z.total - Z.wrong.length}/${Z.total}`;
-  const msg = k === 'new' ? `No.${Z.R.a}〜${Z.R.b} が終わりました。${S.plan.off ? '忘れかけるころに、復習に出ます。' : '明日から復習に出ます。'}` : k === 'rev' ? (wrong.length ? (S.plan.off ? '間違えた単語は苦手に入れました。あとでまた復習に出ます。' : '間違えた単語は苦手に入れて、明日また出します。') : '全部正解です。') : (wrong.length ? '間違えた単語を苦手に入れておきましょう。' : '全部正解です。');
+  const msg = k === 'new' ? `No.${Z.R.a}〜${Z.R.b} が終わりました。${S.plan.off ? '忘れかけるころに、復習に出ます。' : '明日から復習に出ます。'}` : k === 'rev' ? (!wrong.length ? '全部正解です。' : (wrong.every(e => isWeak(e.w)) ? '間違えた単語は苦手に入れました。' : '間違えた単語は、') + (S.plan.off ? 'あとでまた復習に出ます。' : '明日また出ます。')) : (!wrong.length ? '全部正解です。' : wrong.every(e => isWeak(e.w)) ? '間違えた単語は、全部苦手に入っています。' : '間違えた単語を苦手に入れておきましょう。');
   const more = Z.more && S.plan.off ? Z.more() : null;
   sess.innerHTML = `<div class="done-card">
     <div class="sub">${k === 'new' ? '新しく覚える' : k === 'rev' ? '復習' : esc(Z.label || 'テスト')}</div>
     <div class="big" style="margin:8px 0">${big}</div>
     <p style="font-weight:700">${msg}</p>
-    ${wrong.length ? `<table><tbody>${wrong.map((e, i) => `<tr><td style="width:3em" class="sub">${e.n}</td><td><b>${esc(e.w)}</b>${missOf(e) > 1 ? `<span class="miss">×${missOf(e)}</span>` : ''}<div class="sub small">${esc(e.m)}</div><div class="warn small">${esc((Z.results.find(r => r.e === e) || {}).v || '（空欄）')}</div></td><td style="width:1%;white-space:nowrap">${isWeak(e.w) ? '<span class="sub small">苦手に入っています</span>' : `<button class="btn sm bad" data-w="${i}">${ic('bookmark-plus')}入れる</button>`}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${wrong.length ? `<table><tbody>${wrong.map((e, i) => `<tr><td style="width:3em" class="sub">${e.n}</td><td><b>${esc(e.w)}</b>${missOf(e) > 1 ? `<span class="miss">×${missOf(e)}</span>` : ''}<div class="sub small">${esc(e.m)}</div><div class="warn small">${esc((Z.results.find(r => r.e === e) || {}).v || '（空欄）')}</div></td><td style="width:1%;white-space:nowrap"><button class="btn sm ${isWeak(e.w) ? '' : 'bad'}" data-w="${i}" aria-label="${esc(e.w)}を苦手${isWeak(e.w) ? 'から外す' : 'に入れる'}">${isWeak(e.w) ? ic('bookmark-check') + '外す' : ic('bookmark-plus') + '入れる'}</button></td></tr>`).join('')}</tbody></table>` : ''}
     <div class="flex" style="justify-content:center;margin-top:18px">
-      ${wrong.length && wrong.some(e => !isWeak(e.w)) ? `<button class="btn bad" id="e-all">${ic('bookmark-plus')}全部苦手に入れる</button>` : ''}
+      ${wrong.length && wrong.some(e => !isWeak(e.w)) ? `<button class="btn bad" id="e-all">${ic('bookmark-plus')}全部苦手に入れる</button>` : Z.bulk && wrong.length ? `<button class="btn" id="e-none">${ic('undo-2')}全部入れたのを取り消す</button>` : ''}
       ${Z.after ? `<button class="btn pri" id="e-after">${ic('arrow-right')}今日の新しい単語へ</button>` : ''}
       ${more ? `<button class="btn pri" id="e-more">${ic('play')}${more[0]}</button>` : ''}
       <button class="btn ${Z.after || more ? '' : 'pri'}" id="e-home">${ic('house')}ホームに戻る</button>
       ${Z.past.length ? `<button class="btn" id="e-back">${ic('arrow-left')}前の問題へ</button>` : ''}
     </div></div>`;
   window.lucideFill && window.lucideFill();
-  if ($('e-back')) $('e-back').onclick = prev;
-  sess.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { addWeak(wrong[+b.dataset.w].w); drawEnd(); });
-  if ($('e-all')) $('e-all').onclick = () => { wrong.forEach(e => addWeak(e.w)); drawEnd(); };
+  sess.scrollTop = 0; if ($('e-back')) $('e-back').onclick = prev;
+  const again = () => { const t = sess.scrollTop; drawEnd(); sess.scrollTop = t; };
+  sess.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { weakTgl(wrong[+b.dataset.w].w); again(); });
+  if ($('e-all')) $('e-all').onclick = () => { Z.bulk = [...new Set([...(Z.bulk || []), ...wrong.filter(e => addWeak(e.w))])]; again(); };
+  if ($('e-none')) $('e-none').onclick = () => { Z.bulk.forEach(e => delWeak(e.w)); Z.bulk = null; again(); };   // まとめて入れた分だけ外す（前から苦手だった単語は残す）
   if ($('e-after')) $('e-after').onclick = () => { const f = Z.after; Z.after = null; f(); };
   if (more) $('e-more').onclick = () => more[1]();
   $('e-home').onclick = () => { closeSession(); go('home'); };
-  (more ? $('e-more') : $('e-home')).focus();
+  (more ? $('e-more') : $('e-home')).focus({ preventScroll: true });
 }
 function quit() {
   if (Z && Z.kind === 'rev' && Z.phase !== 'end') revLog();   // 復習は、途中でやめても答えた分を履歴に残す
@@ -1762,7 +1765,7 @@ function lisDraw() {
       ${P.includes('ex') || P.includes('xj') ? `<div class="lx"><p class="le ${hid ? 'wait' : ''}" data-p="ex">${x ? bkHl(e.w, x.en) : '例文を探しています…'}</p><p class="lj" data-p="xj">${x ? esc(x.ja) : ''}</p></div>` : ''}</div>
     <div class="lis-c"><button class="icon-btn" id="i-prev" aria-label="前の単語">${ic('skip-back')}</button><button class="icon-btn big" id="i-pp"></button><button class="icon-btn" id="i-next" aria-label="次の単語">${ic('skip-forward')}</button></div>`;
   $('z-x').onclick = lisClose; $('i-prev').onclick = () => lisMove(-1); $('i-next').onclick = () => lisMove(1); $('i-pp').onclick = () => (LS.on ? lisPause() : lisPlay());
-  $('i-wk').onclick = () => { const w = isWeak(e.w); w ? delWeak(e.w) : addWeak(e.w); toast(w ? '苦手から外しました' : '苦手に入れました'); $('i-wk').innerHTML = ic(w ? 'bookmark-plus' : 'bookmark-check'); $('i-wk').setAttribute('aria-pressed', !w); };
+  $('i-wk').onclick = () => { const w = !weakTgl(e.w); $('i-wk').innerHTML = ic(w ? 'bookmark-plus' : 'bookmark-check'); $('i-wk').setAttribute('aria-pressed', !w); };
   let x0 = null, y0 = 0; const c = $('i-card'); c.addEventListener('touchstart', v => { x0 = v.touches[0].clientX; y0 = v.touches[0].clientY; }, { passive: true }); c.addEventListener('touchend', v => { if (x0 == null) return; const dx = v.changedTouches[0].clientX - x0, dy = v.changedTouches[0].clientY - y0; x0 = null; if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) lisMove(dx < 0 ? 1 : -1); }, { passive: true });
   contSave(LS.i % 10 !== 0); lisBtn(); try { if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: e.w, artist: bkMean(e.m), album: APP, artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch (err) {}
 }
