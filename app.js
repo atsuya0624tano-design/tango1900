@@ -123,7 +123,7 @@ function merge3(b, l, c, pref = 'l', key = '') {
     return o;
   }
   if (key === 'weak') { const B = b || []; return [...new Set([...c, ...l])].filter(w => !(B.includes(w) && !(l.includes(w) && c.includes(w)))); }
-  if (Array.isArray(l) && Array.isArray(c) && l.concat(c).some(obj)) { const B = (b || []).map(sj), C = c.map(sj); return c.concat(l.filter(x => { const j = sj(x); return !B.includes(j) && !C.includes(j); })); }
+  if (Array.isArray(l) && Array.isArray(c) && l.concat(c).some(obj)) { const B = (b || []).map(sj), C = c.map(sj); return c.filter(x => !(x.at && B.includes(sj(x)) && l.some(y => y.at === x.at && y.t === x.t && !same(x, y)))).concat(l.filter(x => { const j = sj(x); return !B.includes(j) && !C.includes(j); })); }
   return l === undefined ? c : c === undefined ? l : pref === 'c' ? c : l;
 }
 function syApply(m) {
@@ -1216,6 +1216,7 @@ ${['a', 'b'].map(g => `      <div class="row"><div class="grow">${OFFN[g]}の音
       ${P.off ? '<li>好きなときに、ホームの「復習する」を押す</li>' : '<li>毎日ホームの「今日の分をはじめる」を押す（復習 → 新しい単語の順）</li>'}
       <li>紙で勉強した日は「学習 → 記録する」で範囲と結果を入れる</li>
       <li>手がふさがっているときは「学習 → 聞く」で、範囲と読み方を選んで流す</li>
+      <li>「前へ」で、前に答えた問題に戻れる。自分の答えと正解がそのまま見えて、「正解にする」もあとから直せる</li>
       <li>前にやったテストの結果と間違えた単語は「記録 → 履歴」で見て、そこからもう一度できる</li>
       <li>途中でやめても、ホームの「途中のもの → つづきから」で、同じ順番のまま再開できる</li>
       <li>間違えた単語は「苦手」にたまるので、「苦手だけテスト」で仕上げる</li>
@@ -1320,7 +1321,7 @@ ${['a', 'b'].map(g => `      <div class="row"><div class="grow">${OFFN[g]}の音
 // =====================================================================
 let Z = null;   // 今のセッション
 const sess = $('session');
-function openSession() { sess.classList.remove('hide'); document.body.style.overflow = 'hidden'; }
+function openSession() { if (Z && !Z.past) Object.assign(Z, { past: [], at: null }); sess.classList.remove('hide'); document.body.style.overflow = 'hidden'; }
 function closeSession() { Z = null; stopAudio(); sess.classList.add('hide'); sess.innerHTML = ''; document.body.style.overflow = ''; render(); upGo(); }
 
 // 途中のもの：やめても、残りの単語・順番・ここまでの結果を覚えておいて、つづきから再開する
@@ -1341,6 +1342,7 @@ function contSave(local) {
     if (Z.kind === 'new') Object.assign(c, { lab: `覚える No.${R0.a}〜${R0.b}`, sub: `${R0.no}セット目・${S.set.lorder === 'r' ? 'バラバラ' : '番号順'}`, now: R0.done, all: R0.all, own: !!Z.more, R: { ...R0, seen: [...R0.seen] } });
     else if (Z.kind === 'test') Object.assign(c, { lab: Z.label, sub: `${Z.dir === 'je' ? '意味 → 英語' : '英語 → 意味'}・${sorted(set) ? '番号順' : 'バラバラ'}`, res: Z.results.map(r => [r.e.n, r.v, r.ok ? 1 : 0]), now: Z.results.length, all: Z.total });
     else Object.assign(c, { lab: '苦手の見直し', sub: '見るだけ', now: Z.i + 1, all: set.length });
+    if (Z.past.length) c.pa = Z.past.slice(-100).map(p => [p.e.n, p.v, (p.ok ? 1 : 0) | (p.again ? 2 : 0) | (p.self ? 4 : 0) | (p.set !== Z.set ? 8 : 0)]);   // 「前へ」で見られるように、答えた問題も残す
   }
   if (!Z.cid) {
     Z.cid = Date.now().toString(36);
@@ -1365,6 +1367,12 @@ function contWire(el) {
   for (const b of el.querySelectorAll('[data-cdel]')) b.onclick = () => { if (b.dataset.sure) { contDel(b.dataset.cdel); return render(); } b.dataset.sure = '1'; b.classList.add('warn'); b.textContent = '消す'; };
   if ($('c-all')) $('c-all').onclick = () => { contAll = true; render(); };
 }
+// つづきから始めたときも、前に答えた問題へ戻れるようにする（前の版で残したものは、結果から作る）
+function pastOf(c) {
+  const R = new Map((Z.results || []).map(r => [r.e.n, r])), again = Z.kind === 'new' || S.set.retry;
+  const l = c.pa || (c.res || []).map(([n, v, ok]) => [n, v, !BYN[n] ? 0 : (Z.dir === 'je' ? spellOk(v, BYN[n].w) : correct(v, BYN[n].m)) ? 1 : ok ? 4 : 0]);
+  return l.filter(x => BYN[x[0]]).map(([n, v, f]) => ({ e: BYN[n], v, ok: !!(f & 1), again: !!(f & 2), self: !!(f & 4), set: f & 8 ? null : Z.set, dir: Z.dir, r: f & 2 ? null : R.get(n), was: f & 4 ? { i: again ? 1e9 : -1, ans: -1, wr: f & 2 ? -1 : 1e9 } : null }));
+}
 function contGo(id) {
   const c = S.cont && S.cont[id]; if (!contOk(c)) return toast('単語リストが変わったので、つづきから始められません');
   const E = l => (l || []).map(n => BYN[n]).filter(Boolean), set = E(c.set);
@@ -1374,8 +1382,9 @@ function contGo(id) {
   else if (c.k === 'test') Z = { kind: 'test', label: c.lab, dir: c.dir, phase: 'ask', set, ...ask, results: (c.res || []).map(r => ({ e: BYN[r[0]], v: r[1], ok: !!r[2] })), cid: id };
   else {
     Z = { kind: 'new', R: { ...c.R, seen: new Set(c.R.seen) }, results: [], dir: 'ej', phase: c.ph, set, i: Math.min(c.i, set.length - 1), ...ask, cid: id }; if (c.own) Z.more = ownMore;
-    if (!c.R.inc && set.some(known)) { openSession(); if (!nextSet()) { contDel(id); closeSession(); toast('この範囲は、もう全部覚え始めています'); } return; }   // ほかで先に覚えたセットは飛ばす
+    if (!c.R.inc && set.some(known)) { Z.past = pastOf(c); openSession(); if (!nextSet()) { contDel(id); closeSession(); toast('この範囲は、もう全部覚え始めています'); } return; }   // ほかで先に覚えたセットは飛ばす
   }
+  Z.at = null; Z.past = pastOf(c);
   preload((Z.phase === 'ask' ? Z.queue : set.slice(Z.i)).slice(0, 20)); openSession();
   if (Z.phase === 'ask' && !Z.queue.length) return finishAsk();
   draw();
@@ -1394,7 +1403,7 @@ function nextSet() {
   if (!set.length) return false;
   for (const e of set) R.seen.add(e.n);
   if (S.set.lorder === 'r') shuffle(set);
-  R.no++; Object.assign(Z, { dir: 'ej', phase: 'see', set, i: 0, queue: shuffle(set.slice()), total: set.length, wrong: [], done: false, tried: new Set(), ans: 0 });
+  R.no++; Object.assign(Z, { dir: 'ej', phase: 'see', set, i: 0, queue: shuffle(set.slice()), total: set.length, wrong: [], done: false, tried: new Set(), ans: 0, at: null, keep: false, draft: null });
   preload(set); preload(WORDS.filter(e => e.n > set[set.length - 1].n && e.n <= R.b).slice(0, R.size));
   draw(); contSave(); return true;
 }
@@ -1418,17 +1427,19 @@ function startTest(items, label, ab, dir) {
 
 function draw() {
   if (!Z) return;
-  if (Z.phase === 'end') return drawEnd();
-  const see = Z.phase === 'see', e = see ? Z.set[Z.i] : Z.queue[0];
+  const c = Z.at != null ? Z.past[Z.at] : null;   // c：「前へ」で見ている、答え終わった問題
+  if (!c && Z.phase === 'end') return drawEnd();
+  const see = !c && Z.phase === 'see', e = c ? c.e : see ? Z.set[Z.i] : Z.queue[0], back = c ? Z.past.length - 1 - Z.at + (Z.done ? 0 : 1) : 0;
   const R = Z.R;
   let title, pct;
   if (see) { title = `見る ${Z.i + 1} / ${Z.set.length}`; pct = (Z.i + 1) / Z.set.length; }
-  else { const left = Z.queue.length, again = Z.tried && Z.tried.has(e.n); title = `${Z.kind === 'rev' ? '復習' : Z.kind === 'test' ? 'テスト' : '思い出す'}　残り ${left}語${again ? '（もう一度）' : ''}`; pct = (Z.ans || 0) / ((Z.ans || 0) + left); }
-  const je = !see && Z.dir === 'je';
+  else { const left = Z.queue.length, again = !c && Z.tried && Z.tried.has(e.n); title = `${Z.kind === 'rev' ? '復習' : Z.kind === 'test' ? 'テスト' : '思い出す'}　残り ${left}語${again ? '（もう一度）' : ''}`; pct = Z.phase === 'see' ? (Z.i + 1) / Z.set.length : (Z.ans || 0) / ((Z.ans || 0) + left || 1); }
+  if (back) title = `前の問題（${back}つ前）`;
+  const je = !see && (c || Z).dir === 'je';
   const sub = R ? `No.${R.a}〜${R.b}　${R.done}/${R.all}語済み・${R.no}セット目` : (Z.label || '');
   const steps = Z.kind === 'new' ? `<div class="steps"><span class="${see ? 'on' : ''}">1 見る</span><span>›</span><span class="${see ? '' : 'on'}">2 答える</span></div>` : `<div class="steps"><span class="on">${Z.kind === 'rev' ? '復習' : Z.kind === 'test' ? 'テスト' : '見直し'}</span></div>`;
   sess.innerHTML = `
-  <div class="top"><button class="icon-btn" id="z-x" aria-label="やめる">${ic('x')}</button><div class="t">${esc(title)}${sub ? `<small>${esc(sub)}</small>` : ''}</div></div>
+  <div class="top"><button class="icon-btn" id="z-x" aria-label="やめる">${ic('x')}</button><div class="t">${esc(title)}${sub ? `<small>${esc(sub)}</small>` : ''}</div>${back > 1 ? `<button class="btn sm" id="z-now">${Z.phase === 'end' ? '結果へ' : Z.phase === 'see' ? '今の単語へ' : '今の問題へ'}</button>` : ''}</div>
   <div class="progress"><i style="width:${Math.round(pct * 100)}%"></i></div>
   <div class="stage">
     <div class="fcard" id="z-card">
@@ -1437,32 +1448,35 @@ function draw() {
       ${je ? `<div class="word je" id="z-word">${esc(e.m)}</div>` : `<div class="word">${esc(e.w)}</div>`}
       <button class="icon-btn ${je ? 'hide' : ''}" id="z-say" aria-label="発音を聞く">${ic('volume-2')}</button>
       ${see ? `<div class="mean">${esc(e.m)}</div>
-        <div class="acts"><button class="btn" id="z-prev" ${Z.i === 0 ? 'disabled' : ''}>${ic('arrow-left')}前へ</button><button class="btn pri" id="z-next">${Z.i === Z.set.length - 1 ? (Z.kind === 'new' ? ic('square-pen') + '答えるへ' : ic('check') + 'おわる') : ic('arrow-right') + '次へ'}</button></div>`
+        <div class="acts"><button class="btn" id="z-prev" ${canPrev() ? '' : 'disabled'}>${ic('arrow-left')}前へ</button><button class="btn pri" id="z-next">${Z.i === Z.set.length - 1 ? (Z.kind === 'new' ? ic('square-pen') + '答えるへ' : ic('check') + 'おわる') : ic('arrow-right') + '次へ'}</button></div>`
       : `<form id="z-form" autocomplete="off"><input id="z-in" placeholder="${je ? '英単語を入力' : '意味を入力'}" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="${je ? '英単語を入力' : '意味を入力'}" ${je ? 'lang="en" inputmode="latin"' : ''}></form>
         <div class="res" id="z-res"></div><div class="ans" id="z-ans"></div>
-        <div class="acts"><button class="btn pri" id="z-check">${ic('check')}答え合わせ</button>
-          <button class="btn hide" id="z-fix">${ic('circle-check')}正解にする</button>
+        <div class="acts hide" id="z-judge"><button class="btn hide" id="z-fix">${ic('circle-check')}正解にする</button>
           <button class="btn hide" id="z-unfix">${ic('x')}やっぱり不正解にする</button>
-          <button class="btn bad hide" id="z-add">${ic('bookmark-plus')}苦手に入れる</button>
+          <button class="btn bad hide" id="z-add">${ic('bookmark-plus')}苦手に入れる</button></div>
+        <div class="acts"><button class="btn" id="z-prev" ${canPrev() ? '' : 'disabled'}>${ic('arrow-left')}前へ</button>
+          <button class="btn pri" id="z-check">${ic('check')}答え合わせ</button>
           <button class="btn pri hide" id="z-next">${ic('arrow-right')}次へ</button></div>`}
-      <div class="keys">${see ? '<kbd>←</kbd><kbd>→</kbd> 前後　<kbd>Space</kbd> 発音　<kbd>Esc</kbd> やめる' : '<kbd>Enter</kbd> 答え合わせ・次へ　<kbd>Esc</kbd> やめる'}</div>
+      <div class="keys">${see ? '<kbd>←</kbd><kbd>→</kbd> 前後　<kbd>Space</kbd> 発音　<kbd>Esc</kbd> やめる' : '<kbd>Enter</kbd> 答え合わせ・次へ　<kbd>←</kbd> 前へ　<kbd>Esc</kbd> やめる'}</div>
     </div>
     <aside class="info" id="z-info"></aside>
   </div>`;
   window.lucideFill && window.lucideFill();
-  $('z-x').onclick = quit; $('z-say').onclick = () => say(e.w);
-  if (!je) autoSay(e.w);
+  $('z-x').onclick = quit; $('z-say').onclick = () => say(e.w); $('z-prev').onclick = prev; $('z-next').onclick = next;
+  if ($('z-now')) $('z-now').onclick = () => { Z.at = Z.past.length - 1; if (Z.done) draw(); else next(); };
+  if (!je || c) autoSay(e.w);
   if (see) {
     showInfo(e);
-    $('z-prev').onclick = prev; $('z-next').onclick = next;
     swipe($('z-card'));
     $('z-next').focus({ preventScroll: true });
   } else {
-    $('z-info').classList.add('hide');
-    Z.done = false;
     $('z-form').onsubmit = ev => { ev.preventDefault(); check(); };
-    $('z-check').onclick = check; $('z-next').onclick = next; $('z-fix').onclick = fix; $('z-unfix').onclick = unfix; $('z-add').onclick = () => { addWeak(Z.last.w); $('z-add').disabled = true; $('z-add').innerHTML = ic('bookmark-check') + '苦手に入れました'; window.lucideFill && window.lucideFill(); $('z-next').focus(); };
-    const inp = $('z-in'); inp.focus({ preventScroll: true }); try { inp.scrollIntoView({ block: 'center' }); } catch (x) {}
+    $('z-check').onclick = check; $('z-fix').onclick = fix; $('z-unfix').onclick = unfix;
+    $('z-add').onclick = () => { addWeak(Z.past[Z.at].e.w); $('z-add').disabled = true; $('z-add').innerHTML = ic('bookmark-check') + '苦手に入れました'; window.lucideFill && window.lucideFill(); $('z-next').focus(); };
+    if (c) { paintDone(c); swipe($('z-card')); showInfo(e); return $('z-next').focus({ preventScroll: true }); }
+    $('z-info').classList.add('hide');
+    const inp = $('z-in'); if (Z.draft && Z.draft.n === e.n) inp.value = Z.draft.v;   // 「前へ」を押す前に打ちかけていた答え
+    inp.focus({ preventScroll: true }); try { inp.scrollIntoView({ block: 'center' }); } catch (x) {}
   }
 }
 function showInfo(e) {
@@ -1492,82 +1506,99 @@ function showInfo(e) {
   paintEtym(e);
   window.lucideFill && window.lucideFill();
 }
-function prev() { if (Z && Z.phase === 'see' && Z.i > 0) { Z.i--; draw(); contSave(); } }
+// 答え終わった問題は Z.past に順番に残す。Z.at：いま見ている番号（null は、まだ答えていない今の問題）
+const canPrev = () => Z.at != null ? Z.at > 0 : Z.phase === 'see' ? Z.i > 0 || !!Z.past.length : !!Z.past.length || (Z.kind === 'new' && !Z.ans);
+function prev() {
+  if (!Z) return;
+  if (Z.at != null) { if (Z.at > 0) { Z.at--; draw(); } return; }
+  if (Z.phase === 'see' && Z.i > 0) { Z.i--; draw(); return contSave(); }
+  if (Z.phase === 'ask') {
+    Z.draft = { n: Z.queue[0].n, v: $('z-in').value };
+    if (Z.kind === 'new' && !Z.ans) { Z.phase = 'see'; Z.i = Z.set.length - 1; Z.keep = true; draw(); return contSave(); }   // 1問目の前は「見る」の最後。出る順番は変えない
+  }
+  if (Z.past.length) { Z.at = Z.past.length - 1; draw(); }
+}
 function next() {
   if (!Z) return;
+  if (Z.at != null) {
+    if (Z.at < Z.past.length - 1) { Z.at++; return draw(); }
+    Z.at = null; Z.done = false;
+    return Z.phase === 'ask' && !Z.queue.length ? finishAsk() : draw();
+  }
   if (Z.phase === 'see') {
     if (Z.i < Z.set.length - 1) { Z.i++; draw(); return contSave(); }
-    if (Z.kind === 'new') { Z.phase = 'ask'; Z.queue = shuffle(Z.set.slice()); draw(); return contSave(); }
+    if (Z.kind === 'new') { Z.phase = 'ask'; if (!Z.keep) Z.queue = shuffle(Z.set.slice()); draw(); return contSave(); }
     contDel(Z.cid); return closeSession();
   }
-  if (!Z.done) return check();
-  if (Z.queue.length) return draw();
-  finishAsk();
+  check();
 }
 function check() {
   if (!Z || Z.phase !== 'ask') return;
-  if (Z.done) return next();
+  if (Z.at != null) return next();
   const e = Z.queue[0], v = $('z-in').value, je = Z.dir === 'je';
   const ok = je ? spellOk(v, e.w) : correct(v, e.m);
   const again = Z.tried.has(e.n); Z.tried.add(e.n); Z.ans = (Z.ans || 0) + 1;
-  Z.done = true; Z.last = e; Z.undo = { prev: S.prog[e.n] ? { ...S.prog[e.n] } : null, wasWeak: isWeak(e.w), wasWrong: Z.wrong.includes(e), again, ok };
-  $('z-in').disabled = true;
-  $('z-res').textContent = ok ? '正解' : '不正解'; $('z-res').className = 'res ' + (ok ? 'ok' : 'ng');
-  $('z-ans').textContent = '正解：' + (je ? e.w + '（' + e.m + '）' : e.m);
-  if (je) { $('z-say').classList.remove('hide'); say(e.w); }
+  const c = { e, v, ok, again, dir: Z.dir, set: Z.set, prev: S.prog[e.n] ? { ...S.prog[e.n] } : null, wasWeak: isWeak(e.w) };
+  Z.done = true; Z.draft = null;
   Z.queue.shift();
   if (!ok && !again) missAdd(e);
   if (!ok && Z.kind !== 'new' && S.set.retry) { Z.queue.push(e); Z.retried = true; }
   if (again) {   // もう一度のときは、記録や予定は変えない
     if (!ok && Z.kind === 'new') Z.queue.push(e);
-    if (!ok) $('z-ans').textContent += '（最後にもう一度出ます）';
   } else if (Z.kind === 'rev') {
     const p = S.prog[e.n] || { box: 0, start: today() }, st = p.start || today();
     if (ok) { const b = (p.box || 0) + 1; setProg(e.n, b >= CYC.length ? { ...p, start: st, box: b, due: '', done: true } : { ...p, start: st, box: b, due: nextDue(st, b), done: false }); }
-    else { setProg(e.n, { start: today(), box: 0, due: plus(1), done: false }); addWeak(e.w); Z.wrong.push(e); $('z-ans').textContent += S.set.retry ? '（苦手に入れました。最後にもう一度と、明日また出ます）' : '（苦手に入れました。明日また出ます）'; }
-  } else if (Z.kind === 'new') {
-    if (!ok) { Z.queue.push(e); if (!Z.wrong.includes(e)) Z.wrong.push(e); }
-  } else {
-    if (!ok) { Z.wrong.push(e); if (S.set.retry) $('z-ans').textContent += '（最後にもう一度出ます）'; }
-  }
-  if (!again) Z.results.push({ e, v, ok });
-  $('z-check').classList.add('hide'); $('z-next').classList.remove('hide');
-  $('z-fix').classList.toggle('hide', ok);
-  if (!ok && Z.kind !== 'rev' && !again) { const inb = isWeak(e.w); $('z-add').classList.remove('hide'); $('z-add').disabled = inb; $('z-add').innerHTML = inb ? ic('bookmark-check') + '苦手に入っています' : ic('bookmark-plus') + '苦手に入れる'; }
-  window.lucideFill && window.lucideFill();
-  showInfo(e);
+    else { setProg(e.n, { start: today(), box: 0, due: plus(1), done: false }); addWeak(e.w); Z.wrong.push(e); }
+  } else if (!ok) { if (Z.kind === 'new') Z.queue.push(e); Z.wrong.push(e); }
+  if (!again) Z.results.push(c.r = { e, v, ok });
+  Z.past.push(c); Z.at = Z.past.length - 1;
+  if (je) say(e.w);
+  paintDone(c); swipe($('z-card')); showInfo(e);
   $('z-next').focus({ preventScroll: true });
   contSave();
 }
-function fix() {   // 漢字の変換ミスなど、自分で正解と判断したとき
-  const e = Z.last, u = Z.undo || {}, r0 = Z.results[Z.results.length - 1];
-  Z.was = { queue: Z.queue.slice(), wrong: Z.wrong.slice(), prog: S.prog[e.n] ? { ...S.prog[e.n] } : null, weak: isWeak(e.w), miss: missOf(e), r: !u.again && r0, text: $('z-ans').textContent, add: !$('z-add').classList.contains('hide') };   // 「やっぱり不正解にする」で、ここに戻す
-  $('z-unfix').classList.remove('hide'); $('z-ans').textContent = Z.was.text.replace(/（(最後にもう一度|苦手に入れました)[^）]*）$/, '');
-  if (Z.kind !== 'new' && S.set.retry) { const i = Z.queue.lastIndexOf(e); if (i >= 0) Z.queue.splice(i, 1); }
-  if (u.again && Z.kind === 'new') { const i = Z.queue.lastIndexOf(e); if (i >= 0) Z.queue.splice(i, 1); }
-  if (u.again) { $('z-res').textContent = '正解（自分で判定）'; $('z-res').className = 'res ok'; $('z-ans').textContent = '正解：' + (Z.dir === 'je' ? e.w : e.m); $('z-fix').classList.add('hide'); $('z-next').focus(); return contSave(); }
-  missAdd(e, -1);
-  if (Z.kind === 'rev') {
-    const p = u.prev || { box: 0, start: today() }, st = p.start || today(), b = (p.box || 0) + 1;
-    setProg(e.n, b >= CYC.length ? { ...p, start: st, box: b, due: '', done: true } : { ...p, start: st, box: b, due: nextDue(st, b), done: false });
-    if (!u.wasWeak) delWeak(e.w);
-    Z.wrong = Z.wrong.filter(x => x !== e); $('z-ans').textContent = '正解：' + (Z.dir === 'je' ? e.w : e.m);
-  } else if (Z.kind === 'new') {
-    const i = Z.queue.lastIndexOf(e); if (i >= 0) Z.queue.splice(i, 1);
-    if (!u.wasWrong) Z.wrong = Z.wrong.filter(x => x !== e);
-  } else Z.wrong = Z.wrong.filter(x => x !== e);
-  const r = Z.results[Z.results.length - 1]; if (r) r.ok = true;
-  $('z-res').textContent = '正解（自分で判定）'; $('z-res').className = 'res ok';
-  $('z-fix').classList.add('hide'); $('z-add').classList.add('hide'); $('z-next').focus(); contSave();
+// 答え終わった問題の見た目。答えた直後も、「前へ」で戻ってきたときも、ここで同じ形にする
+function paintDone(c) {
+  const e = c.e, good = c.ok || c.self, mine = c.set === Z.set, left = Z.phase === 'ask' && mine && Z.queue.includes(e), set = (id, on) => $(id).classList.toggle('hide', !on);
+  const note = good ? '' : Z.kind === 'rev' && !c.again ? (left ? '（苦手に入れました。最後にもう一度と、明日また出ます）' : '（苦手に入れました。明日また出ます）') : left && (c.again || Z.kind !== 'new') ? '（最後にもう一度出ます）' : '';
+  $('z-in').value = c.v; $('z-in').disabled = true; if (!c.v) $('z-in').placeholder = '（空欄）';
+  $('z-res').textContent = c.self ? '正解（自分で判定）' : c.ok ? '正解' : '不正解'; $('z-res').className = 'res ' + (good ? 'ok' : 'ng');
+  $('z-ans').textContent = '正解：' + (c.dir === 'je' ? e.w + '（' + e.m + '）' : e.m) + note;
+  $('z-say').classList.remove('hide'); set('z-check', false); set('z-next', true); $('z-prev').disabled = !canPrev();
+  set('z-fix', !good && mine); set('z-unfix', !!c.self && mine);
+  const add = !good && Z.kind !== 'rev' && !c.again, inb = isWeak(e.w); set('z-add', add); set('z-judge', mine ? !c.ok : add);
+  if (add) { $('z-add').disabled = inb; $('z-add').innerHTML = inb ? ic('bookmark-check') + '苦手に入っています' : ic('bookmark-plus') + '苦手に入れる'; }
+  window.lucideFill && window.lucideFill();
+}
+function fix() {   // 漢字の変換ミスなど、自分で正解と判断したとき（前の問題に戻って押してもよい）
+  const c = Z && Z.at != null && Z.past[Z.at]; if (!c || c.ok || c.self || c.set !== Z.set) return;
+  const e = c.e, i = Z.phase === 'ask' ? Z.queue.lastIndexOf(e) : -1;
+  c.self = true; c.was = { i, ans: Z.ans, wr: c.again ? -1 : Z.wrong.indexOf(e), prog: S.prog[e.n] ? { ...S.prog[e.n] } : null, weak: isWeak(e.w) };   // 「やっぱり不正解にする」で、ここに戻す
+  if (i >= 0) Z.queue.splice(i, 1);
+  if (!c.again) {
+    missAdd(e, -1); Z.wrong = Z.wrong.filter(x => x !== e); if (c.r) c.r.ok = true;
+    if (Z.kind === 'rev') {
+      const p = c.prev || { box: 0, start: today() }, st = p.start || today(), b = (p.box || 0) + 1;
+      setProg(e.n, b >= CYC.length ? { ...p, start: st, box: b, due: '', done: true } : { ...p, start: st, box: b, due: nextDue(st, b), done: false });
+      if (!c.wasWeak) delWeak(e.w);
+    }
+  }
+  judged(c);
 }
 function unfix() {   // 「正解にする」を取り消して、押す前の状態に戻す
-  const e = Z && Z.last, w = Z && Z.was; if (!w) return; Z.was = null;
-  Z.queue = w.queue; Z.wrong = w.wrong; if (w.r) w.r.ok = false;
-  if (Z.kind === 'rev') { if (w.prog) S.prog[e.n] = w.prog; else delete S.prog[e.n]; if (w.weak) addWeak(e.w); else delWeak(e.w); }
-  if (w.miss) S.miss[e.n] = w.miss; else if (S.miss) delete S.miss[e.n]; save();
-  $('z-res').textContent = '不正解'; $('z-res').className = 'res ng'; $('z-ans').textContent = w.text;
-  $('z-unfix').classList.add('hide'); $('z-fix').classList.remove('hide'); if (w.add) $('z-add').classList.remove('hide');
-  $('z-next').focus(); contSave();
+  const c = Z && Z.at != null && Z.past[Z.at], w = c && c.was; if (!w || !c.self || c.set !== Z.set) return;
+  const e = c.e; c.self = false; c.was = null;
+  if (w.i >= 0 && Z.phase === 'ask' && !Z.queue.includes(e)) Z.queue.splice(w.ans === Z.ans ? w.i : Z.queue.length, 0, e);   // そのあと進んでいたら、最後にもう一度出す
+  if (!c.again) {
+    missAdd(e); if (c.r) c.r.ok = false; if (w.wr >= 0 && !Z.wrong.includes(e)) Z.wrong.splice(w.wr, 0, e);
+    if (Z.kind === 'rev') { if (w.prog) S.prog[e.n] = w.prog; else delete S.prog[e.n]; if (w.weak) addWeak(e.w); else delWeak(e.w); save(); }
+  }
+  judged(c);
+}
+function judged(c) {
+  const L = Z.phase === 'end' && Z.lg && (S.log[Z.lg.d] || []).find(i => i.at === Z.lg.at && i.t === Z.kind);   // 結果が出たあとに直したら、履歴の点数も直す
+  if (L) { L.ok = L.c - Z.wrong.length; L.wr = ws(Z.wrong); save(); }
+  paintDone(c); $('z-next').focus({ preventScroll: true }); contSave();
 }
 function finishAsk() {
   if (Z.kind === 'new') {
@@ -1578,12 +1609,13 @@ function finishAsk() {
   else if (Z.kind === 'test') testLog();
   contDel(Z.cid); Z.phase = 'end'; draw();
 }
+const lgSet = () => { const d = today(), l = S.log[d]; Z.lg = { d, at: l[l.length - 1].at }; };
 // 履歴に残す。wr：間違えた単語、ws：番号の範囲ぜんぶではないテスト（苦手テストなど）の単語
 const ws = l => l.map(e => lc(e.w));
-function revLog() { const c = Z.results.length; if (c) logAdd({ t: 'rev', c, ok: c - Z.wrong.length, wr: ws(Z.wrong) }); }
+function revLog() { const c = Z.results.length; if (c) logAdd({ t: 'rev', c, ok: c - Z.wrong.length, wr: ws(Z.wrong) }); if (c) lgSet(); }
 function testLog() {
   const ns = nums(Z.set), a = Math.min(...ns), b = Math.max(...ns), part = WORDS.filter(e => e.n >= a && e.n <= b).length !== ns.length;
-  logAdd({ t: 'test', a, b, c: Z.total, ok: Z.total - Z.wrong.length, wr: ws(Z.wrong), dir: Z.dir, ord: sorted(ns) ? 's' : 'r', ...(part || !/^テスト No/.test(Z.label || '') ? { lab: Z.label, ws: ws(Z.set) } : {}) });
+  logAdd({ t: 'test', a, b, c: Z.total, ok: Z.total - Z.wrong.length, wr: ws(Z.wrong), dir: Z.dir, ord: sorted(ns) ? 's' : 'r', ...(part || !/^テスト No/.test(Z.label || '') ? { lab: Z.label, ws: ws(Z.set) } : {}) }); lgSet();
 }
 function drawEnd() {
   const k = Z.kind, wrong = k === 'new' ? [] : Z.wrong;
@@ -1600,8 +1632,10 @@ function drawEnd() {
       ${Z.after ? `<button class="btn pri" id="e-after">${ic('arrow-right')}今日の新しい単語へ</button>` : ''}
       ${more ? `<button class="btn pri" id="e-more">${ic('play')}${more[0]}</button>` : ''}
       <button class="btn ${Z.after || more ? '' : 'pri'}" id="e-home">${ic('house')}ホームに戻る</button>
+      ${Z.past.length ? `<button class="btn" id="e-back">${ic('arrow-left')}前の問題へ</button>` : ''}
     </div></div>`;
   window.lucideFill && window.lucideFill();
+  if ($('e-back')) $('e-back').onclick = prev;
   sess.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { addWeak(wrong[+b.dataset.w].w); drawEnd(); });
   if ($('e-all')) $('e-all').onclick = () => { wrong.forEach(e => addWeak(e.w)); drawEnd(); };
   if ($('e-after')) $('e-after').onclick = () => { const f = Z.after; Z.after = null; f(); };
@@ -1624,12 +1658,12 @@ addEventListener('keydown', ev => {
   const inInput = ev.target && ev.target.id === 'z-in';
   if (Z.kind === 'listen') return;
   if (ev.key === 'Escape') { ev.preventDefault(); return quit(); }
-  if (Z.phase === 'see') {
-    if (ev.key === 'ArrowRight' || ev.key === 'Enter') { ev.preventDefault(); next(); }
+  const btn = ev.target && ev.target.tagName === 'BUTTON';
+  if (Z.at != null || Z.phase === 'see') {
+    if (ev.key === 'ArrowRight' || (ev.key === 'Enter' && !(Z.at != null && btn))) { ev.preventDefault(); next(); }
     else if (ev.key === 'ArrowLeft') { ev.preventDefault(); prev(); }
-    else if (ev.key === ' ') { ev.preventDefault(); say(Z.set[Z.i].w); }
-  } else if (Z.phase === 'ask' && Z.done && ev.key === 'Enter' && !inInput && ev.target.tagName !== 'BUTTON') { ev.preventDefault(); next(); }
-  else if (Z.phase === 'ask' && Z.done && ev.key === ' ' && ev.target.tagName !== 'BUTTON') { ev.preventDefault(); Z.last && say(Z.last.w); }
+    else if (ev.key === ' ' && !(Z.at != null && btn)) { ev.preventDefault(); say((Z.at != null ? Z.past[Z.at].e : Z.set[Z.i]).w); }
+  } else if (ev.key === 'ArrowLeft' && Z.phase === 'ask' && !ev.isComposing && !(inInput && ev.target.value)) { ev.preventDefault(); prev(); }
 });
 
 // =====================================================================
